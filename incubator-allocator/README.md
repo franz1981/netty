@@ -1,8 +1,8 @@
 # netty-incubator-allocator
 
-An allocator for Netty `ByteBuf`s that takes all its memory from one shared page store. It is **incubating and
-opt-in**: nothing selects it unless you ask, and its API, class names, package, property names and JFR event names
-may change in any release, including a bugfix one.
+A pooling allocator for Netty `ByteBuf`s, with separate page stores for heap and direct memory. It is
+**incubating and opt-in**: adding the dependency does not select it. Its API, class names, package,
+property names and JFR event names may change in any release, including a bugfix release.
 
 ## What it is
 
@@ -12,17 +12,19 @@ apart. The Maven artifact is `io.netty:netty-incubator-allocator`, the Java modu
 
 ## What it does differently from the adaptive allocator (high level)
 
-- All memory comes from a `PageStore`, shared by every thread of the allocator: 64 KiB slices, cut from segments (2 or
-  4 MiB), which sit in regions. The direct and the heap side of the allocator each have a store of their own.
-- Up to the largest size class a buffer is a slot of a chunk that is a span of slices of one size class. Above it, up
-  to a segment, a span holds one buffer alone; larger buffers, or buffers when no span can be had, get a one-shot chunk
-  that is freed with them.
-- Magazines are grouped in stripe heaps, each guarded by one lock. An event-loop thread gets a heap of its own, which
-  needs no lock, if Netty cleans up its `FastThreadLocal`s when it ends
-  (`FastThreadLocalThread.currentThreadWillCleanupFastThreadLocals()`, true for the threads of Netty's
-  `DefaultThreadFactory`). See the properties for other threads and for low-memory mode.
-- Idle memory is given back to the OS, after a delay (see below). With `mmap` regions, free slices are purged in
-  place with `madvise(MADV_DONTNEED)`. Regions of one `malloc`'d segment are freed whole once all their slices are free.
+- Each allocator has a heap store and a direct store, shared by its threads. Stores divide regions into
+  segments and segments into 64 KiB slices. Direct segments are 2 or 4 MiB; heap segments have a
+  separately configurable size.
+- Pooled size-class chunks occupy spans of slices. Larger buffers can occupy a span or consecutive
+  whole segments of a mapped region. Buffers outside the store's supported sizes, and contention
+  fallbacks, use separate allocations.
+- Magazines belong to stripe heaps protected by locks, or to a thread's own heap. A thread-local heap
+  requires a `FastThreadLocalThread` that cleans up its fast thread locals and either an associated
+  Netty executor or `useCachedMagazinesForNonEventLoopThreads=true`. Low-memory mode disables these
+  heaps unless configured otherwise.
+- With mapped direct regions, free slices can be purged in place with `madvise(MADV_DONTNEED)`.
+  Non-mapped direct regions are allocated through Netty's direct-memory backend and released whole
+  when idle. Heap regions become reclaimable by the JVM when released.
 
 ## How to enable it
 
@@ -36,58 +38,68 @@ apart. The Maven artifact is `io.netty:netty-incubator-allocator`, the Java modu
    </dependency>
    ```
 
-2. Select it as Netty's default allocator, `ByteBufAllocator.DEFAULT` and `ByteBufUtil.DEFAULT_ALLOCATOR`:
-   `-Dio.netty.allocator.type=pagestore`. If the class cannot be loaded (the dependency is missing), `ByteBufUtil`
-   logs a warning and uses the adaptive allocator. On the module path nothing requires this module: resolve it with
+2. Select it as Netty's default allocator with `-Dio.netty.allocator.type=pagestore`.
+   `ByteBufAllocator.DEFAULT` is then this allocator. If the class is missing, Netty logs a warning and uses
+   the adaptive allocator. Other loading or construction failures are logged at ERROR and also fall back to
+   the adaptive allocator.
+
+   On the module path, resolve the optional module with
    `--add-modules io.netty.incubator.allocator`.
 
-   Or build it yourself: `new io.netty.incubator.allocator.AdaptiveByteBufAllocator()`.
-
-3. Quarkus: `quarkus.netty.allocator-type=pagestore`, with the dependency above on the class path. This key is read
-   from a Quarkus change that is not in this repository; check that your Quarkus version has it.
+   Alternatively, construct `new io.netty.incubator.allocator.AdaptiveByteBufAllocator()`.
 
 On the module path, `netty-buffer` exports `io.netty.buffer.internal` to this module only, for the access the
 allocator needs.
 
 ## Features and tunables
 
-All are system properties, read once when the class that owns them loads. The `segment*` and `heapSegmentSize`
-values are clamped as the table says, logged at DEBUG, and logged at WARN when the clamp changed what was set.
+All are system properties, read once when the class that owns them loads. Size properties take
+integer byte values; `segmentPurgeDelay` takes milliseconds. The `segment*` and `heapSegmentSize`
+values are rounded and clamped as described below. Effective values are logged at DEBUG, with a
+WARN when a parsed value is changed.
 
 | Property | Default | What it does |
 |---|---|---|
-| `io.netty.allocator.pagestore.mmap` | `false` | Direct regions are `mmap(2)` regions (see below). Off: `malloc`'d segments. |
+| `io.netty.allocator.pagestore.mmap` | `false` | Use mapped direct regions when available. Otherwise, allocate one-segment regions through Netty's direct-memory backend. |
 | `io.netty.allocator.pagestore.segmentSize` | 4 MiB (2 MiB in low-memory mode) | The segment size; rounded to a multiple of 2 MiB, 2 to 4 MiB. |
-| `io.netty.allocator.pagestore.segmentRegionSize` | 64 segments | Size of an `mmap` region: 2 to 64 segments, a multiple of the segment size. `0`: regions of one `malloc`'d segment. |
+| `io.netty.allocator.pagestore.segmentRegionSize` | 64 segments | Size of an `mmap` region: 2 to 64 segments, a multiple of the segment size. `0`: non-mapped regions of one segment. |
 | `io.netty.allocator.pagestore.heapSegmentSize` | segment size minus 64 KiB | Segment size of the heap allocator: 3 to 64 slices, rounded down to whole slices. |
 | `io.netty.allocator.pagestore.segmentPurgeDelay` | 4000 (ms) | How long a free slice stays free before a purge. Clamped to 10 to 600000. |
 | `io.netty.allocator.pagestore.lowMemory` | `true` if the max heap is at most 512 MiB | Low-memory mode, see below. |
 | `io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory` | `true` | `true`: in low-memory mode no thread has a heap of its own. `false` keeps them. |
-| `io.netty.allocator.pagestore.useCachedMagazinesForNonEventLoopThreads` | `false` | Threads that are not event loop threads also get a heap of their own. |
+| `io.netty.allocator.pagestore.useCachedMagazinesForNonEventLoopThreads` | `false` | Allow eligible `FastThreadLocalThread`s without an associated Netty executor to have their own heap. Thread cleanup and low-memory restrictions still apply. |
 | `io.netty.allocator.pagestore.chunkPurgeInterval` | `4` (minimum 1) | How often, in chunks' worth of allocations, a size-class magazine applies the notes left by other threads. |
-| `io.netty.allocator.pagestore.magazineBufferQueueCapacity` | `1024` (minimum 2) | How many `AdaptiveByteBuf` objects a stripe keeps for reuse. Pools the objects only, not their memory. |
+| `io.netty.allocator.pagestore.magazineBufferQueueCapacity` | `1024` | Capacity of each heap's buffer-object pool (stripe or thread-local). Below 2 the allocator class fails to initialize. It pools buffer objects, not their memory. |
 
 **mmap (opt-in) and native access.** With `-Dio.netty.allocator.pagestore.mmap=true`, direct regions are `mmap`'d and
 idle slices are purged with `madvise`. This needs Java 23 or later, Linux on x86_64 or aarch64, native access for the
 module (`--enable-native-access=ALL-UNNAMED` on the class path, `--enable-native-access=io.netty.incubator.allocator`
-on the module path) and a non-zero `segmentRegionSize`. When any of these is missing the allocator uses `malloc`'d
-one-segment regions and logs the reason at DEBUG. It is never linked inside a GraalVM native image. At startup it logs
-a WARN on a Linux kernel older than 6.17, where `madvise(MADV_DONTNEED)` holds the process-wide `mmap_lock` (it names
-Linux commit a6fde7add78d; a kernel with a backport is not affected). Idle mapped slices are purged, but a region stays
-mapped until the allocator is garbage-collected: one that lives as long as the JVM, as `ByteBufAllocator.DEFAULT` does,
-keeps the address space of the most regions it ever held.
+on the module path) and a non-zero `segmentRegionSize`. When a requirement is missing, the allocator uses non-mapped
+one-segment regions through Netty's direct-memory backend and logs the reason at DEBUG. It is never linked inside a
+GraalVM native image. At startup it logs a WARN on a Linux kernel older than 6.17, where `madvise(MADV_DONTNEED)` holds
+the process-wide `mmap_lock` (it names Linux commit a6fde7add78d; a kernel with a backport is not affected). Idle mapped
+slices are purged, but a region stays mapped until the allocator is garbage-collected: one that lives as long as the
+JVM, as `ByteBufAllocator.DEFAULT` does, keeps the address space of the most regions it ever held.
+
+If an `mmap` system call fails while adding a region, the allocator logs a warning and uses
+non-mapped regions for subsequent additions. Previously mapped regions remain available.
 
 Mapped slices are charged to Netty's direct memory counter when it is enabled. With the counter disabled, as by
 `-Dio.netty.maxDirectMemory=0`, neither Netty's nor the JDK's direct memory limit bounds mapped memory. The allocator
 still purges and unmaps it itself, its metrics and the page-store JFR events stay available, and
 `PlatformDependent.usedDirectMemory()` reports -1.
 
-**Purge.** A freed span arms the purge. Once `segmentPurgeDelay` has passed, the next allocation that looks at the
-clock runs one pass, as the only purger, which gives back at most 64 MiB and resumes where it stopped.
-Two exceptions: a released run of 32 MiB or more is purged by its release, and an allocation that Netty's direct
-memory limit refuses (or the JDK's, with `malloc`'d regions) first gives back everything the allocator holds free,
-whatever the delay and with no 64 MiB bound (the empty chunks of its own heap and of every stripe it can lock, every
-free slice, every idle region of one segment), then tries the charge once more.
+**Purge.** Releasing a span arms the store's purge. After `segmentPurgeDelay`, an allocation path
+that checks the clock can run a pass. One delayed purger runs at a time; each pass stops once it has
+returned 64 MiB, and the next pass resumes there. A released mapped run of at least 32 MiB is
+purged on the releasing thread, including an event-loop thread.
+
+If Netty's direct-memory counter refuses a charge, the allocator reclaims accessible free memory
+and retries once. It also does this for a JDK direct-buffer limit failure when the store is using
+non-mapped regions. Reclaim ignores the purge delay and the 64 MiB pass budget. It releases empty
+chunks from the calling heap and stripes whose locks it can acquire, then visits the store's free
+memory. It does not take other threads' private heaps or wait for another purger. Concurrent
+allocations or a purge already in progress can prevent the retry from succeeding.
 
 **Low memory.** With `lowMemory` on: one stripe heap; only the size classes up to 16896 bytes are pooled, and a
 larger buffer is an allocation of its own, freed with it, as in Netty's adaptive allocator in the same mode, except
@@ -121,10 +133,9 @@ What a direct one costs depends on the path Netty takes for direct memory on tha
   trigger `System.gc()` and sleeps before it fails;
 - otherwise a shared `Arena` per buffer on JDK 25 and later, zeroed.
 
-Measured on one machine, one thread, buffers of 32 KiB and 256 KiB: 145 to 150 ns per buffer through `malloc`, 1.3 to
-8.2 microseconds through `allocateDirect` (JDK 21) and 22 to 26 microseconds through an `Arena` (JDK 25), where a
-pooled buffer took 53 to 187 ns. A heap one is a fresh `byte[]`, made as Netty's unpooled heap buffers make theirs:
-zeroed by the JVM unless Netty can use `jdk.internal.misc.Unsafe.allocateUninitializedArray`, which does not zero it.
+A separate heap allocation uses a fresh `byte[]`, as Netty's unpooled heap buffers do. The JVM
+normally zeroes it; Netty can avoid that initialization when
+`jdk.internal.misc.Unsafe.allocateUninitializedArray` is available.
 
 **JFR events.** Registered only when a Flight Recorder exists (`-Dio.netty.jfr.enabled=false` keeps Netty away from
 `jdk.jfr`), and all disabled until a recording setting enables them. Category `Netty` / `Page Store`:
@@ -136,24 +147,40 @@ region's slices by state: claimed, free with memory, purged, never used).
 **Other.** BlockHound integration (a service file in the jar) and GraalVM native-image configuration
 (`META-INF/native-image/io.netty/netty-incubator-allocator/`).
 
-**What a heap keeps.** A heap, a thread's own or a stripe, keeps the chunks that become empty, whatever their size
-class, while their total stays within a fixed number of bytes, not configurable. A size class with more than a few chunks
-queued gives back a chunk that empties even when the total has room. A chunk that empties and is not kept gives
-its span back to the store on the release when it is made on the heap's owner thread or under its lock, and when the
-owner next applies the releases of other threads otherwise. Chunks with buffers out never count toward the total, and the chunk a size
-class allocates from stays. A size class that does not allocate through a whole decay interval gives up its current
-chunk if that is empty, and the empty ones too. A heap gives up everything when it is closed. When the store reclaims
-memory, the calling thread's own heap and the stripes whose lock is free give up their empty chunks; other threads'
-heaps keep theirs.
+**What a heap keeps.** Each thread-local or stripe heap has a shared 4 MiB budget for empty
+size-class chunks retained on its reuse queues. The budget is fixed, not a system property.
+A per-size-class queue limit can cause an empty chunk to be returned sooner.
 
-## Known limitation
+Current allocation chunks and chunks with live buffers are outside this budget, so it is not a
+bound on the heap's total retained memory. An empty chunk that is not kept returns its span on an
+owner-thread release or a release under the stripe lock; otherwise, the owner applies the remote
+release later. Decay can return an inactive size class's empty current and queued chunks, but
+decay depends on allocation progress as well as time. Heap closure returns its empty chunks.
+Reclaim releases the calling heap's empty chunks and those of stripes it can lock; other threads'
+private heaps keep theirs.
 
-There is no idle timer and no thread of its own. Idle memory goes back only from allocation paths: a purge pass runs
-when some thread allocates after the delay. An allocator that nothing allocates from keeps its idle memory until
-something does.
+## Known limitations
 
-A buffer that outlives the heap of the thread that allocated it and is never released keeps the purge running: one
-pass over every segment per `segmentPurgeDelay`, while something allocates.
+A fresh allocator's first small pooled heap buffer allocates an entire heap segment. With the
+normal defaults, that is 4 MiB minus 64 KiB, about 3.94 MiB, compared with the existing adaptive
+allocator's initial 128 KiB chunk. This matters for many short-lived or lightly used allocator
+instances; long-lived ones reuse the segment. Changing `heapSegmentSize` changes this cost.
+
+There is no background purge timer. Delayed purge and heap decay depend on subsequent allocation
+activity. Releasing a buffer does not generally mean its memory is immediately returned. Large
+mapped runs have the synchronous release behaviour described above.
+
+Purging a mapped region returns physical pages but retains its virtual address range until
+allocator cleanup. A JVM-lifetime allocator can retain the address space of its peak mapped
+capacity. Cleanup is not exposed as a public close operation.
+
+A buffer that outlives the heap of the thread that allocated it, and is never released, keeps
+re-arming the purge: while something allocates, a pass runs every `segmentPurgeDelay`.
+
+If purge-on-release throws an `Error`, release can throw after the buffer's reference count has
+reached zero. The segments are returned as committed memory and purge is re-armed, but the
+buffer-recycling step is bypassed, its leak record can remain open, and the purge JFR event is not
+completed. Cleanup of these failure paths is deferred.
 
 ## References
 
