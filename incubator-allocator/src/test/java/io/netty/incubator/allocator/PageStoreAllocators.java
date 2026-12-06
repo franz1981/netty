@@ -18,6 +18,7 @@ package io.netty.incubator.allocator;
 import io.netty.buffer.ByteBuf;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
+import io.netty.util.internal.OutOfDirectMemoryError;
 import io.netty.util.internal.PlatformDependent;
 
 import java.util.ArrayList;
@@ -29,6 +30,7 @@ import static io.netty.incubator.allocator.PageStoreConfig.REGION_ALIGNMENT_BYTE
 import static io.netty.incubator.allocator.PageStoreConfig.SEGMENT_REGION_SIZE_BYTES;
 import static io.netty.incubator.allocator.PageStoreConfig.SEGMENT_SIZE_BYTES;
 import static io.netty.incubator.allocator.PageStoreConfig.SLICE_SIZE_BYTES;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -53,14 +55,12 @@ final class PageStoreAllocators {
     enum Geometry {
         /** The sizes the system properties give. */
         DEFAULTS(SEGMENT_SIZE_BYTES, SEGMENT_REGION_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
-        /** Segments of 2 MiB, the least a segment can be, and the heap segments that follow from them. */
+        /** The least segment size a segment can be. */
         TWO_MIB_SEGMENTS(2 * 1024 * 1024, PageStoreConfig.defaultRegionSize(2 * 1024 * 1024),
-                PageStoreConfig.clampHeapSegmentSize(2 * 1024 * 1024 - SLICE_SIZE_BYTES)),
+                PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
         /** Regions of 2 segments, the least a mapped region can be: a second region is soon needed. */
         SMALL_REGIONS(SEGMENT_SIZE_BYTES, 2 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
-        FOUR_SEGMENT_REGIONS(SEGMENT_SIZE_BYTES, 4 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
-        EIGHT_SEGMENTS_OF_64_SLICES(Long.SIZE * SLICE_SIZE_BYTES, 8 * Long.SIZE * SLICE_SIZE_BYTES,
-                PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES);
+        FOUR_SEGMENT_REGIONS(SEGMENT_SIZE_BYTES, 4 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES);
 
         final PageStoreConfig direct;
         final PageStoreConfig heap;
@@ -149,19 +149,7 @@ final class PageStoreAllocators {
                 && MmapRegionSource.isAvailable();
     }
 
-    /**
-     * What it takes for the allocator to give back what is free, whenever it does. The allocator does its housekeeping
-     * from its allocation paths only, so time passes for it when the clock moves <em>and</em> a thread allocates: each
-     * step moves the clock 2 hours and runs {@code use} on the calling thread, until a whole day of that clock went by
-     * with nothing given back. What it uses is the only sign a test has that a step did something, and a step may do
-     * work that shows only steps later, so a test cannot see that the allocator is done: it waits far longer than it
-     * may take. A day is 24 times the purge delay these tests configure. How many steps that is, and what each one
-     * gives back, is the allocator's policy; the cap is only against a loop that does not end.
-     *
-     * @param ticker the clock the allocator was built with
-     * @param use what one step allocates, on the thread whose heap holds the memory to give back: {@link
-     * #aWholeSegment}, {@link #aboveASegment} or {@link #pooledBuffers}
-     */
+    /** Steps the clock, running {@code use} on the thread owning the memory, until a day of it gives nothing back. */
     static void useUntilQuiet(AdaptiveByteBufAllocator alloc, MockTicker ticker, Runnable use) {
         long used = alloc.usedDirectMemory() + alloc.usedHeapMemory();
         long quietNanos = 0;
@@ -180,23 +168,6 @@ final class PageStoreAllocators {
             used = after;
         }
         fail("the allocator still gave memory back after 1000 steps");
-    }
-
-    /**
-     * One buffer of {@code segment} bytes, released. Outside low-memory mode it reaches the decay of the calling
-     * thread's heap and the store's purge, and leaves one free segment behind. In low-memory mode it is an allocation
-     * of its own: it reaches the store's purge only, and leaves nothing behind.
-     */
-    static Runnable aWholeSegment(AdaptiveByteBufAllocator alloc, boolean direct, int segment) {
-        return () -> (direct ? alloc.directBuffer(segment) : alloc.heapBuffer(segment)).release();
-    }
-
-    /**
-     * One buffer of {@code segment + 1} bytes, released: reaches the store's purge only, and with one-segment regions
-     * leaves nothing behind.
-     */
-    static Runnable aboveASegment(AdaptiveByteBufAllocator alloc, boolean direct, int segment) {
-        return aWholeSegment(alloc, direct, segment + 1);
     }
 
     /**
@@ -239,5 +210,38 @@ final class PageStoreAllocators {
     /** The tests that need the heap of the calling thread: none in low-memory mode unless the property keeps them. */
     static void assumeThreadLocalHeaps() {
         assumeTrue(AdaptivePoolingAllocator.THREAD_LOCAL_HEAPS, "no thread-local heaps in this mode");
+    }
+
+    /** Charges the counter with checked increments until {@code room} bytes are left, and returns what it charged. */
+    static long fillLeaving(long room) {
+        long filler = PlatformDependent.maxDirectMemory() - PlatformDependent.usedDirectMemory() - room;
+        assertTrue(filler > 0, "the counter is full already");
+        long charged = 0;
+        try {
+            while (charged < filler) {
+                int step = (int) Math.min(filler - charged, Integer.MAX_VALUE);
+                PlatformDependent.incrementMemoryCounter(step);
+                charged += step;
+            }
+        } catch (Throwable t) {
+            credit(charged);
+            throw t;
+        }
+        return charged;
+    }
+
+    /** The buffer, or an {@link AssertionError}: an {@link OutOfMemoryError} would end the whole JUnit run. */
+    static ByteBuf allocateOrFail(AdaptiveByteBufAllocator alloc, int size) {
+        try {
+            return alloc.directBuffer(size);
+        } catch (OutOfDirectMemoryError e) {
+            throw new AssertionError("the limit refused a charge while the store held free memory", e);
+        }
+    }
+
+    static void credit(long bytes) {
+        for (long left = bytes; left > 0; left -= Integer.MAX_VALUE) {
+            PlatformDependent.decrementMemoryCounter((int) Math.min(left, Integer.MAX_VALUE));
+        }
     }
 }

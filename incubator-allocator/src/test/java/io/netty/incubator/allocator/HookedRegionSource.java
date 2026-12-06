@@ -19,8 +19,6 @@ import io.netty.buffer.AbstractByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.util.internal.PlatformDependent;
 
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** A real {@link MmapRegionSource} whose map, purge and unmap a test hooks, fails on purpose and records. */
@@ -29,9 +27,6 @@ final class HookedRegionSource extends MmapRegionSource {
     private final AtomicReference<Throwable> failNextPurge = new AtomicReference<Throwable>();
     private final AtomicReference<Throwable> failNextUnmap = new AtomicReference<Throwable>();
     private final AtomicReference<Throwable> hookFailure = new AtomicReference<Throwable>();
-    private final List<long[]> purged = new CopyOnWriteArrayList<long[]>();
-    private final List<long[]> unmapped = new CopyOnWriteArrayList<long[]>();
-    private volatile Runnable onMap;
     private volatile Runnable onPurge;
 
     HookedRegionSource(ByteBufAllocator allocator) {
@@ -53,11 +48,6 @@ final class HookedRegionSource extends MmapRegionSource {
         failNextPurge.set(new NativeCallException("purge failed on purpose"));
     }
 
-    /** The next purge call fails with {@code error}, once, before it is made; that is not a hook failure. */
-    void failNextPurge(Error error) {
-        failNextPurge.set(error);
-    }
-
     /** The next unmap of a region is done, then fails with a {@link NativeCallException}, once. */
     void failNextUnmap() {
         failNextUnmap.set(new NativeCallException("unmapping failed on purpose"));
@@ -68,22 +58,9 @@ final class HookedRegionSource extends MmapRegionSource {
         failNextUnmap.set(error);
     }
 
-    /** {@code hook}, or {@code null}, runs inside every mapping of a region before it is made. */
-    void onMap(Runnable hook) {
-        onMap = hook;
-    }
-
     /** {@code hook}, or {@code null}, runs inside every purge call before it is made. */
     void onPurge(Runnable hook) {
         onPurge = hook;
-    }
-
-    long[][] purged() {
-        return purged.toArray(new long[0][]);
-    }
-
-    long[][] unmapped() {
-        return unmapped.toArray(new long[0][]);
     }
 
     /** Fails with the first {@link Throwable} a hook threw, if one did. */
@@ -105,10 +82,6 @@ final class HookedRegionSource extends MmapRegionSource {
 
     @Override
     AbstractByteBuf allocateRegion(int size, int alignment) {
-        Runnable hook = onMap;
-        if (hook != null) {
-            run(hook);
-        }
         Throwable failure = failNextMap.getAndSet(null);
         if (failure != null) {
             PlatformDependent.throwException(failure);
@@ -127,13 +100,11 @@ final class HookedRegionSource extends MmapRegionSource {
             PlatformDependent.throwException(failure);
         }
         super.purge(address, length);
-        purged.add(new long[] {address, length});
     }
 
     @Override
     void unmap(long address, int length) {
         super.unmap(address, length);
-        unmapped.add(new long[] {address, length});
         Throwable failure = failNextUnmap.getAndSet(null);
         if (failure != null) {
             PlatformDependent.throwException(failure);

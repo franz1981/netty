@@ -185,6 +185,10 @@
                 </goals>
                 <configuration>
                   <test>PageStoreBlockHoundTest</test>
+                  <forkedProcessTimeoutInSeconds>180</forkedProcessTimeoutInSeconds>
+                  <systemPropertyVariables>
+                    <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                  </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.noUnsafe} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} -Dio.netty.bootstrap.extensions=serviceload -Dio.netty.eventLoopThreads=2 --enable-native-access=ALL-UNNAMED</argLine>
                 </configuration>
               </execution>

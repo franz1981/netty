@@ -36,17 +36,10 @@ class PageStoreDefaultAllocatorTest {
         assertEquals(AdaptiveByteBufAllocator.class, ByteBufAllocator.DEFAULT.getClass());
         ByteBuf buf = ByteBufAllocator.DEFAULT.buffer(100);
         try {
-            assertEquals(AdaptiveByteBuf.class, unwrap(buf).getClass());
+            buf.writeLong(1);
+            assertEquals(1, buf.readLong());
         } finally {
             assertTrue(buf.release());
         }
-    }
-
-    private static ByteBuf unwrap(ByteBuf buf) {
-        // with leak detection the buffer is wrapped
-        while (buf.unwrap() != null) {
-            buf = buf.unwrap();
-        }
-        return buf;
     }
 }

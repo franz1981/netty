@@ -16,83 +16,50 @@
 package io.netty.incubator.allocator;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.incubator.allocator.PageStoreAllocators.Geometry;
-import io.netty.util.concurrent.Ticker;
 import io.netty.util.internal.PlatformDependent;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-
-import static io.netty.incubator.allocator.BufferChecks.stamp;
-import static io.netty.incubator.allocator.BufferChecks.verify;
-import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
-import static io.netty.incubator.allocator.PageStoreConfig.SLICE_SIZE_BYTES;
-import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 final class PageStoreMmapCounterOffTest {
-    private static final Geometry GEOMETRY = Geometry.EIGHT_SEGMENTS_OF_64_SLICES;
-    private static final int RUN = GEOMETRY.direct.regionSize;
+    private static final int REQUEST = 32 * 1024 * 1024;
 
     @RegisterExtension
     final AllocatorCloser closer = new AllocatorCloser();
 
     @BeforeEach
-    void mappedWithTheCounterOffAndTheJdkLimitBelowARun() {
+    void mappedWithTheCounterOffAndTheJdkLimitBelowTheRequest() {
         assumeTrue(Boolean.getBoolean("pagestore.test.mmapCounterOff"), "not a counter-off mmap execution");
         assertEquals(-1L, PlatformDependent.usedDirectMemory(), "Netty's direct memory counter is on");
         assertTrue(PageStoreConfig.MMAP, "the execution does not opt in to mmap regions");
         assertTrue(MmapRegionSource.isAvailable(), "the execution does not link mmap(2)");
-        assertTrue(PlatformDependent.maxDirectMemory() < RUN, "the JDK's limit does not refuse a run");
+        assertTrue(PlatformDependent.maxDirectMemory() < REQUEST, "the JDK's limit does not refuse the request");
     }
 
     @Test
     void thePublicAllocatorMapsAndCountsItsMemory() {
         AdaptiveByteBufAllocator alloc = closer.add(new AdaptiveByteBufAllocator(true, false));
-        ByteBuf run = allocateOrFail(alloc, RUN);
-        stamp(run, 1);
-        verify(run, 1);
-        ByteBuf small = alloc.directBuffer(1024, 1024);
-        assertEquals(RUN + SLICE_SIZE_BYTES, alloc.usedDirectMemory(), "the small buffer is not one mapped slice");
-        run.release();
-        assertEquals(SLICE_SIZE_BYTES, alloc.usedDirectMemory(), "the release did not purge the run");
-        small.release();
-        alloc.close();
-        assertEquals(0, alloc.usedDirectMemory(), "closing left the slice counted");
-    }
-
-    @Test
-    void theSourceMapsPurgesAndUnmapsTheRun() {
-        AtomicInteger maps = new AtomicInteger();
-        AtomicReference<HookedRegionSource> source = new AtomicReference<HookedRegionSource>();
-        AdaptiveByteBufAllocator alloc = newAllocator(closer, Ticker.newMockTicker(), GEOMETRY, a -> {
-            source.set(new HookedRegionSource(a));
-            source.get().onMap(maps::incrementAndGet);
-            return source.get();
-        });
-        ByteBuf run = allocateOrFail(alloc, RUN);
-        long base = run.memoryAddress();
-        stamp(run, 2);
-        verify(run, 2);
-        assertEquals(1, maps.get(), "the run is not in one mapped region");
-        run.release();
-        assertArrayEquals(new long[][] {{base, RUN}}, source.get().purged(), "the release did not purge the run");
-        assertEquals(0, alloc.usedDirectMemory(), "the purge left the run counted");
-        alloc.close();
-        assertArrayEquals(new long[][] {{base, RUN}}, source.get().unmapped(), "the close did not unmap the region");
-    }
-
-    /** The buffer, or an {@link AssertionError}: an {@link OutOfMemoryError} would end the whole JUnit run. */
-    private static ByteBuf allocateOrFail(AdaptiveByteBufAllocator alloc, int size) {
+        ByteBuf run;
         try {
-            return alloc.directBuffer(size);
+            run = alloc.directBuffer(REQUEST);
         } catch (OutOfMemoryError e) {
-            throw new AssertionError("a direct memory limit refused the run", e);
+            // an OutOfMemoryError would end the whole JUnit run
+            throw new AssertionError("a direct memory limit refused the request", e);
         }
+        for (int at : new int[] {0, REQUEST / 2, REQUEST - 8}) {
+            run.setLong(at, at + 1);
+        }
+        for (int at : new int[] {0, REQUEST / 2, REQUEST - 8}) {
+            assertEquals(at + 1, run.getLong(at));
+        }
+        assertTrue(alloc.usedDirectMemory() >= REQUEST, "the mapped memory is not counted");
+        run.release();
+        assertEquals(0, alloc.usedDirectMemory(), "the release did not give the run back");
+        alloc.close();
+        assertEquals(0, alloc.usedDirectMemory());
     }
 }

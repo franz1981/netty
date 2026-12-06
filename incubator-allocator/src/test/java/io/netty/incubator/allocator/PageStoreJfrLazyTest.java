@@ -107,15 +107,10 @@ class PageStoreJfrLazyTest {
         // where it looks for a due purge. A buffer above the size classes is one of them (its span counts toward the
         // heap's decay clock, which asks the store). The buffer stays out until the recording is over.
         ByteBuf large = null;
-        try (JfrEvents jfr = new JfrEvents(dir, true, false)) {
+        try (JfrEvents jfr = new JfrEvents(dir, true)) {
             large = alloc.directBuffer(200_000);
-            // The request was queued by this thread: the executor runs its tasks in order, so when a task submitted
-            // now has run, the registration has.
-            GlobalEventExecutor.INSTANCE.submit(new Runnable() {
-                @Override
-                public void run() {
-                }
-            }).sync();
+            // The executor runs its tasks in order: the registration is done once a task submitted now has run.
+            GlobalEventExecutor.INSTANCE.submit(() -> { }).sync();
             alloc.directBuffer(1024).release();
             jfr.stop();
             boolean seen = false;
@@ -137,32 +132,22 @@ class PageStoreJfrLazyTest {
         // The first recording is over and the allocator is still open. A large buffer asks the store again: nothing
         // enables the state event now, so the periodic hook has no reason to stay.
         alloc.directBuffer(200_000).release();
-        awaitTheExecutor();
+        GlobalEventExecutor.INSTANCE.submit(() -> { }).sync();
 
         // A recording that enables the state event, on an allocator that allocates nothing: the hook is not there,
         // so no state event is taken at its end.
-        try (JfrEvents jfr = new JfrEvents(dir, true, false)) {
+        try (JfrEvents jfr = new JfrEvents(dir, true)) {
             jfr.stop();
             assertTrue(jfr.eventsOfAnyThread(PageStoreStateEvent.NAME).isEmpty(),
                     "the state event of a recording that started on a quiet allocator");
         }
 
         // The next recording gets the state event from the large buffer that starts it.
-        try (JfrEvents jfr = new JfrEvents(dir, true, false)) {
+        try (JfrEvents jfr = new JfrEvents(dir, true)) {
             ByteBuf span = alloc.directBuffer(200_000);
-            awaitTheExecutor();
             span.release();
             jfr.stop();
             assertFalse(jfr.eventsOfAnyThread(PageStoreStateEvent.NAME).isEmpty(), "no state event");
         }
-    }
-
-    /** Returns once every task the calling thread queued on the executor has run, which are in order. */
-    private static void awaitTheExecutor() throws InterruptedException {
-        GlobalEventExecutor.INSTANCE.submit(new Runnable() {
-            @Override
-            public void run() {
-            }
-        }).sync();
     }
 }

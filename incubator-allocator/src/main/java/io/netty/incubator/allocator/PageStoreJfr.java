@@ -127,7 +127,7 @@ final class PageStoreJfr {
     }
 
     /** The executor's task; the caller may wait for another thread's. */
-    static synchronized void sync() {
+    private static synchronized void sync() {
         // before anything is read: a later change queues another sync
         PENDING.set(false);
         if (state == FAILED) {

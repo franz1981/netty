@@ -29,7 +29,6 @@ import java.util.List;
 import java.util.stream.Stream;
 
 import static io.netty.incubator.allocator.BufferChecks.assertDisjoint;
-import static io.netty.incubator.allocator.PageStoreAllocators.aboveASegment;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeThreadLocalHeaps;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
 import static io.netty.incubator.allocator.PageStoreAllocators.pooled;
@@ -182,8 +181,9 @@ class PageStoreCrossThreadTest {
             });
             live.verifyAll();
             runOnThread(false, live::releaseAll);
+            int above = c.memory.config().segmentSize + 1;
             runOnThread(false, () -> useUntilQuiet(alloc, ticker,
-                    aboveASegment(alloc, c.memory.direct, c.memory.config().segmentSize)));
+                    () -> (c.memory.direct ? alloc.directBuffer(above) : alloc.heapBuffer(above)).release()));
             runOnThread(true, () -> {
                 Live second = new Live();
                 for (int i = 0; i < count; i++) {

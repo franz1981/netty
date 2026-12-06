@@ -15,27 +15,23 @@
  */
 package io.netty.incubator.allocator;
 
+import io.netty.incubator.allocator.PageStoreAllocators.Geometry;
 import io.netty.incubator.allocator.TestThreads.Body;
-import io.netty.util.concurrent.FastThreadLocalThread;
+import io.netty.util.concurrent.GlobalEventExecutor;
+import io.netty.util.concurrent.Ticker;
 import jdk.jfr.Recording;
 import jdk.jfr.consumer.RecordedEvent;
 import jdk.jfr.consumer.RecordingFile;
 
-import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
 
-/**
- * A recording of the page store's events, from {@link #JfrEvents} to {@link #stop()}: the events are read back from
- * the dumped file once it is stopped, and only those of the threads the test owns are kept, as every other test of
- * the JVM allocates too. Keeping them is not enough: on JDK 11 the recorder loses a recording's data, the test's own
- * threads' included, when other threads commit these events fast enough, so a class that records runs @Isolated. The
- * events are enabled by name, so the recording can start before the allocator exists.
- */
+/** The page store's events of the test's own threads, read back once stopped; a class that records runs @Isolated. */
 @SuppressWarnings("deprecation") // Thread.getId() is the only id there is before Java 19
 final class JfrEvents implements AutoCloseable {
     private static final String[] EVENTS = {
@@ -46,7 +42,6 @@ final class JfrEvents implements AutoCloseable {
     private final Recording recording = new Recording();
     private final Path file;
     private final Set<Long> threads = ConcurrentHashMap.newKeySet();
-    private final boolean register;
     private List<RecordedEvent> events;
     private boolean stopped;
 
@@ -55,16 +50,6 @@ final class JfrEvents implements AutoCloseable {
      * taken once, at the stop.
      */
     JfrEvents(Path dir, boolean state) {
-        this(dir, state, true);
-    }
-
-    /**
-     * As above; {@code register} says whether the page store's events are registered and the hook synchronized
-     * right after the start, and again first thing at the stop, on this thread (in a production JVM the executor
-     * does, after whoever polls first).
-     */
-    JfrEvents(Path dir, boolean state, boolean register) {
-        this.register = register;
         file = dir.resolve("page-store.jfr");
         for (String name : EVENTS) {
             recording.enable(name);
@@ -74,28 +59,26 @@ final class JfrEvents implements AutoCloseable {
         }
         threads.add(Thread.currentThread().getId());
         recording.start();
-        if (register) {
-            PageStoreJfr.sync();
-        }
     }
 
-    /** Runs {@code body} on a new thread, a {@link FastThreadLocalThread} or not, joins it, and returns it. */
+    /** An allocator that registers the events and the state hook for this recording before it returns. */
+    AdaptiveByteBufAllocator allocator(AllocatorCloser closer, Ticker ticker, Geometry geometry,
+            Function<? super AdaptiveByteBufAllocator, ? extends MmapRegionSource> mmap) throws InterruptedException {
+        AdaptiveByteBufAllocator alloc = PageStoreAllocators.newAllocator(closer, ticker, geometry, mmap);
+        // the executor runs its tasks in order: the registration is done once a task submitted now has run
+        GlobalEventExecutor.INSTANCE.submit(() -> { }).sync();
+        return alloc;
+    }
+
+    /** Runs {@code body} on a new thread, a FastThreadLocalThread or not, joins it, and returns it. */
     Thread runOnThread(boolean fastThreadLocal, Body body) throws Exception {
         return TestThreads.runOnThread(fastThreadLocal, body, thread -> threads.add(thread.getId()));
     }
 
-    /** Starts {@code body} on a new thread whose events are kept and returns at once, see {@link TestThreads#start}. */
-    TestThreads.Started start(boolean fastThreadLocal, Body body) {
-        return TestThreads.start(fastThreadLocal, body, thread -> threads.add(thread.getId()));
-    }
-
     /** Stops the recording and reads every event of it back. */
-    void stop() throws IOException {
+    void stop() throws Exception {
         stopped = true;
-        if (register) {
-            // An allocator built after the start has no hook yet, and the executor may not have run.
-            PageStoreJfr.sync();
-        }
+        GlobalEventExecutor.INSTANCE.submit(() -> { }).sync();
         recording.stop();
         recording.dump(file);
         recording.close();

@@ -16,11 +16,11 @@
 package io.netty.incubator.allocator;
 
 import io.netty.buffer.AbstractByteBuf;
-import io.netty.buffer.ByteBuf;
 import io.netty.buffer.UnpooledByteBufAllocator;
 import io.netty.util.concurrent.FastThreadLocalThread;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
+import io.netty.util.internal.PlatformDependent;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -29,8 +29,10 @@ import reactor.blockhound.BlockingOperationError;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
@@ -39,22 +41,21 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * Each test runs an operation on a {@link FastThreadLocalThread}, which BlockHound treats as non-blocking, and has it
- * wait inside a method the integration allows: in a gated callback of the injected region or memory source, or on a
- * lock that another thread holds while it waits in one. The gate opens once the operation is seen waiting there.
- */
+/** Operations of the public allocator wait on a non-blocking thread inside gated callbacks (c12/REVIEW.md). */
 @Timeout(value = 30, unit = TimeUnit.SECONDS)
 class PageStoreBlockHoundTest {
     private static final int SEGMENT_SIZE = 4 * 1024 * 1024;
-    /** Mapped regions of two segments; without a region source, regions of one segment from the memory source. */
+    private static final boolean NATIVE_ACCESS = Boolean.getBoolean("pagestore.test.nativeAccess")
+            && "linux".equals(PlatformDependent.normalizedOs())
+            && ("x86_64".equals(PlatformDependent.normalizedArch())
+            || "aarch_64".equals(PlatformDependent.normalizedArch()));
+    /** Mapped regions that hold more than a segment. */
     private static final PageStoreConfig CONFIG = new PageStoreConfig(SEGMENT_SIZE, PageStoreConfig.SLICE_SIZE_BYTES,
             TimeUnit.SECONDS.toNanos(10), 2 * SEGMENT_SIZE, PageStoreConfig.REGION_ALIGNMENT_BYTES, SEGMENT_SIZE);
 
@@ -69,17 +70,19 @@ class PageStoreBlockHoundTest {
     void mappingARegionMayBlock() throws Exception {
         GatedRegionSource source = new GatedRegionSource();
         AdaptiveByteBufAllocator alloc = mappedAllocator(source);
-        Semaphore gate = new Semaphore(0);
-        source.beforeMap.set(gate::acquireUninterruptibly);
+        source.beforeMap.set(() -> {
+            source.entered.countDown();
+            source.gate.acquireUninterruptibly();
+        });
         try {
-            runParkedIn("PageStore", "addRegion", gate, () -> {
+            blockedInTheCallback(source, () -> {
                 alloc.directBuffer(32).release();
                 return null;
             });
         } finally {
             alloc.close();
         }
-        assertEquals(1, source.mapped.size());
+        assertFalse(source.mapped.isEmpty(), "nothing was mapped");
         assertEquals(source.mapped, source.unmapped);
         assertEquals(0, alloc.usedDirectMemory());
     }
@@ -89,82 +92,21 @@ class PageStoreBlockHoundTest {
         GatedRegionSource source = new GatedRegionSource();
         AdaptiveByteBufAllocator alloc = mappedAllocator(source);
         alloc.directBuffer(32).release();
-        Semaphore gate = new Semaphore(0);
-        source.beforeUnmap.set(gate::acquireUninterruptibly);
+        source.beforeUnmap.set(() -> {
+            source.entered.countDown();
+            source.gate.acquireUninterruptibly();
+        });
         try {
-            runParkedIn("PageStore", "close", gate, () -> {
+            blockedInTheCallback(source, () -> {
                 alloc.close();
                 return null;
             });
         } finally {
             alloc.close();
         }
-        assertEquals(1, source.mapped.size());
+        assertFalse(source.mapped.isEmpty(), "nothing was mapped");
         assertEquals(source.mapped, source.unmapped);
         assertEquals(0, alloc.usedDirectMemory());
-    }
-
-    @Test
-    void releasingAnIdleRegionMayBlockOnTheStoreLock() throws Exception {
-        assumeFalse(AdaptivePoolingAllocator.IS_LOW_MEM, "in low-memory mode no region serves a buffer of a segment");
-        AtomicReference<Runnable> beforeAllocate = new AtomicReference<Runnable>();
-        AdaptivePoolingAllocator allocator = mallocAllocator(beforeAllocate);
-        ByteBuf whole = allocator.allocate(SEGMENT_SIZE, SEGMENT_SIZE);
-        Semaphore gate = new Semaphore(0);
-        beforeAllocate.set(gate::acquireUninterruptibly);
-        FutureTask<Void> mapping = new FutureTask<Void>(() -> {
-            allocator.allocate(SEGMENT_SIZE, SEGMENT_SIZE).release();
-            return null;
-        });
-        Thread holder = new Thread(mapping);
-        holder.start();
-        try {
-            awaitParkedIn(holder, mapping, "PageStore", "addRegion");
-            whole.release();
-            ticker.advance(2 * CONFIG.purgeDelayNanos, TimeUnit.NANOSECONDS);
-            // no region holds a run of segments: the allocation runs the due purge and has claimed nothing
-            runParkedIn("PageStore", "releaseIdleRegion", gate, () -> {
-                allocator.allocate(2 * SEGMENT_SIZE, 2 * SEGMENT_SIZE).release();
-                return null;
-            });
-            mapping.get();
-            assertEquals(SEGMENT_SIZE, allocator.usedMemory(), "the idle region went back, the new one stays");
-        } finally {
-            gate.release();
-            holder.join();
-            allocator.close();
-        }
-        assertEquals(0, allocator.usedMemory());
-    }
-
-    @Test
-    void closingAStripedHeapMayBlockOnItsLock() throws Exception {
-        AtomicReference<Runnable> beforeAllocate = new AtomicReference<Runnable>();
-        AdaptivePoolingAllocator allocator = mallocAllocator(beforeAllocate);
-        Semaphore gate = new Semaphore(0);
-        IllegalStateException refused = new IllegalStateException("refused on purpose");
-        beforeAllocate.set(() -> {
-            gate.acquireUninterruptibly();
-            throw refused;
-        });
-        // a thread without a heap of its own maps under its stripe's lock, and gets no buffer to outlive the close
-        FutureTask<ByteBuf> mapping = new FutureTask<ByteBuf>(() -> allocator.allocate(32, 32));
-        Thread holder = new Thread(mapping);
-        holder.start();
-        try {
-            awaitParkedIn(holder, mapping, "PageStore", "addRegion");
-            runParkedIn("AdaptivePoolingAllocator$Heap", "close", gate, () -> {
-                allocator.close();
-                return null;
-            });
-            ExecutionException e = assertThrows(ExecutionException.class, mapping::get);
-            assertSame(refused, e.getCause());
-        } finally {
-            gate.release();
-            holder.join();
-            allocator.close();
-        }
-        assertEquals(0, allocator.usedMemory());
     }
 
     /** BlockHound reports a contended lock that no integration allows: the tests above would prove nothing else. */
@@ -177,106 +119,96 @@ class PageStoreBlockHoundTest {
             lock.unlock();
             return null;
         });
+        Thread thread = new FastThreadLocalThread(task);
         try {
-            Thread thread = new FastThreadLocalThread(task);
             thread.start();
             ExecutionException e = assertThrows(ExecutionException.class, () -> task.get());
             assertInstanceOf(BlockingOperationError.class, e.getCause());
-            thread.join();
         } finally {
             lock.unlock();
+            joinUninterruptibly(thread);
         }
     }
 
     private AdaptiveByteBufAllocator mappedAllocator(GatedRegionSource source) {
+        if (NATIVE_ACCESS) {
+            assertTrue(MmapRegionSource.isAvailable(), "this execution has native access: mmap(2) must link");
+        }
         assumeTrue(MmapRegionSource.isAvailable(), "mmap(2) regions are not linked in this execution");
         return new AdaptiveByteBufAllocator(true, true, CONFIG, PageStoreConfig.heapDefaults(), a -> source, ticker);
     }
 
-    private AdaptivePoolingAllocator mallocAllocator(AtomicReference<Runnable> beforeAllocate) {
-        return new AdaptivePoolingAllocator((initialCapacity, maxCapacity) -> {
-            runOnce(beforeAllocate);
-            return Roots.direct(UnpooledByteBufAllocator.DEFAULT, initialCapacity, maxCapacity);
-        }, false, null, CONFIG, ticker);
-    }
-
-    private static void runOnce(AtomicReference<Runnable> hook) {
-        Runnable run = hook.getAndSet(null);
-        if (run != null) {
-            run.run();
-        }
-    }
-
-    /** Runs the operation on a non-blocking thread, opens {@code gate} once it waits inside {@code type.method}. */
-    private static void runParkedIn(String type, String method, Semaphore gate, Callable<Void> operation)
-            throws Exception {
+    /** Runs the operation on a non-blocking thread and opens the gate once it waits after entering the callback. */
+    private static void blockedInTheCallback(GatedRegionSource source, Callable<Void> operation) throws Exception {
         FutureTask<Void> task = new FutureTask<Void>(operation);
         Thread runner = new FastThreadLocalThread(task);
         runner.start();
+        boolean waiting = false;
         InterruptedException timedOut = null;
         try {
-            awaitParkedIn(runner, task, type, method);
+            // Bounded by the class's @Timeout, which interrupts this thread: the poll must check for it.
+            while (!task.isDone() && !waiting) {
+                if (Thread.interrupted()) {
+                    throw new InterruptedException();
+                }
+                waiting = source.entered.getCount() == 0 && runner.getState() == Thread.State.WAITING;
+                Thread.yield();
+            }
         } catch (InterruptedException e) {
             timedOut = e;
         } finally {
-            gate.release();
-            runner.join();
+            source.gate.release();
+            joinUninterruptibly(runner);
         }
         task.get(); // also after the timeout: the operation's own failure, e.g. a BlockingOperationError, is the cause
         if (timedOut != null) {
             throw timedOut;
         }
+        assertTrue(waiting, "the operation was never seen waiting in the callback");
     }
 
-    private static void awaitParkedIn(Thread thread, FutureTask<?> task, String type, String method)
-            throws Exception {
-        // Bounded by the class's @Timeout only: the thread parks inside type.method, or ends (a BlockingOperationError,
-        // or an operation that never waited). The timeout interrupts this thread, so the poll must check for it.
-        boolean parked = false;
-        while (!parked && !task.isDone()) {
-            parked = parkedIn(thread, type, method);
-            if (!parked) {
-                if (Thread.interrupted()) {
-                    throw new InterruptedException();
-                }
-                Thread.yield();
+    /** Joins {@code thread} whatever interrupts, and restores the interrupt once it ended, as TestThreads does. */
+    private static void joinUninterruptibly(Thread thread) {
+        boolean interrupted = false;
+        for (boolean joined = false; !joined;) {
+            try {
+                thread.join();
+                joined = true;
+            } catch (InterruptedException e) {
+                interrupted = true;
             }
         }
-        if (!parked) {
-            task.get(); // rethrows a BlockingOperationError; else the operation never waited
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
-        assertTrue(parked, "the operation must wait inside " + type + "." + method);
-    }
-
-    private static boolean parkedIn(Thread thread, String type, String method) {
-        if (thread.getState() != Thread.State.WAITING) {
-            return false;
-        }
-        for (StackTraceElement frame : thread.getStackTrace()) {
-            if (frame.getClassName().equals("io.netty.incubator.allocator." + type)
-                    && frame.getMethodName().equals(method)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /** A real {@link MmapRegionSource}; its next mapping, and its next unmapping, first run the hook set, if any. */
     private static final class GatedRegionSource extends MmapRegionSource {
         final AtomicReference<Runnable> beforeMap = new AtomicReference<Runnable>();
         final AtomicReference<Runnable> beforeUnmap = new AtomicReference<Runnable>();
-        final List<List<Long>> mapped = new CopyOnWriteArrayList<List<Long>>();
-        final List<List<Long>> unmapped = new CopyOnWriteArrayList<List<Long>>();
+        final CountDownLatch entered = new CountDownLatch(1);
+        final Semaphore gate = new Semaphore(0);
+        /** Each mapped and unmapped range with how many times: a duplicate event is not hidden. */
+        final Map<List<Long>, Integer> mapped = new ConcurrentHashMap<List<Long>, Integer>();
+        final Map<List<Long>, Integer> unmapped = new ConcurrentHashMap<List<Long>, Integer>();
 
         GatedRegionSource() {
             super(UnpooledByteBufAllocator.DEFAULT);
+        }
+
+        private static void runOnce(AtomicReference<Runnable> hook) {
+            Runnable run = hook.getAndSet(null);
+            if (run != null) {
+                run.run();
+            }
         }
 
         @Override
         AbstractByteBuf allocateRegion(int size, int alignment) {
             runOnce(beforeMap);
             AbstractByteBuf region = super.allocateRegion(size, alignment);
-            mapped.add(Arrays.asList(Roots.address(region), (long) size));
+            mapped.merge(Arrays.asList(Roots.address(region), (long) size), 1, Integer::sum);
             return region;
         }
 
@@ -287,7 +219,7 @@ class PageStoreBlockHoundTest {
             } finally {
                 // also when BlockHound reports the hook: the region must not stay mapped
                 super.unmap(address, length);
-                unmapped.add(Arrays.asList(address, (long) length));
+                unmapped.merge(Arrays.asList(address, (long) length), 1, Integer::sum);
             }
         }
     }

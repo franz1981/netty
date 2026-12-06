@@ -39,8 +39,11 @@ import java.util.stream.Stream;
 
 import static io.netty.incubator.allocator.BufferChecks.assertDisjoint;
 import static io.netty.incubator.allocator.BufferChecks.releaseAll;
+import static io.netty.incubator.allocator.PageStoreAllocators.allocateOrFail;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeThreadLocalHeaps;
+import static io.netty.incubator.allocator.PageStoreAllocators.credit;
 import static io.netty.incubator.allocator.PageStoreAllocators.directRegionsAreMapped;
+import static io.netty.incubator.allocator.PageStoreAllocators.fillLeaving;
 import static io.netty.incubator.allocator.PageStoreAllocators.mmapWhereLinked;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
 import static io.netty.incubator.allocator.TestThreads.runOnThread;
@@ -299,38 +302,5 @@ final class DirectMemoryChargeTest {
     private static void verifySentinel(ByteBuf buf, long seed) {
         assertEquals(seed, buf.getLong(0));
         assertEquals(~seed, buf.getLong(buf.capacity() - 8));
-    }
-
-    /** The buffer, or an {@link AssertionError}: an {@link OutOfMemoryError} would end the whole JUnit run. */
-    private static ByteBuf allocateOrFail(AdaptiveByteBufAllocator alloc, int size) {
-        try {
-            return alloc.directBuffer(size);
-        } catch (OutOfDirectMemoryError e) {
-            throw new AssertionError("the limit refused a charge while the store held free memory", e);
-        }
-    }
-
-    /** Charges the counter with checked increments until {@code room} bytes are left, and returns what it charged. */
-    private static long fillLeaving(long room) {
-        long filler = PlatformDependent.maxDirectMemory() - PlatformDependent.usedDirectMemory() - room;
-        assertTrue(filler > 0, "the counter is full already");
-        long charged = 0;
-        try {
-            while (charged < filler) {
-                int step = (int) Math.min(filler - charged, Integer.MAX_VALUE);
-                PlatformDependent.incrementMemoryCounter(step);
-                charged += step;
-            }
-        } catch (Throwable t) {
-            credit(charged);
-            throw t;
-        }
-        return charged;
-    }
-
-    private static void credit(long bytes) {
-        for (long left = bytes; left > 0; left -= Integer.MAX_VALUE) {
-            PlatformDependent.decrementMemoryCounter((int) Math.min(left, Integer.MAX_VALUE));
-        }
     }
 }

@@ -28,6 +28,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import static io.netty.incubator.allocator.PageStoreAllocators.allocateOrFail;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -106,14 +107,5 @@ final class NettyDirectMemoryLimitTest {
         }
         second.close();
         assertEquals(0, PlatformDependent.usedDirectMemory(), "closing left a charge");
-    }
-
-    /** The buffer, or an {@link AssertionError}: an {@link OutOfMemoryError} would end the whole JUnit run. */
-    private static ByteBuf allocateOrFail(AdaptiveByteBufAllocator alloc, int size) {
-        try {
-            return alloc.directBuffer(size);
-        } catch (OutOfDirectMemoryError e) {
-            throw new AssertionError("the limit refused a charge with the region's segments free", e);
-        }
     }
 }

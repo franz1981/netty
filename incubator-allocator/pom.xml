@@ -31,12 +31,12 @@
   <properties>
     <javaModuleName>io.netty.incubator.allocator</javaModuleName>
     <!-- The classes of the whole-module executions; the focused ones name their own. -->
-    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreConfigTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapOptInTest.java</pagestore.tests.common>
+    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrBufferEventTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapOptInTest.java</pagestore.tests.common>
     <pagestore.tests.direct>**/PageStoreBigEndianDirectByteBufTest.java, **/PageStoreLittleEndianDirectByteBufTest.java</pagestore.tests.direct>
     <pagestore.tests.heap>**/PageStoreBigEndianHeapByteBufTest.java, **/PageStoreLittleEndianHeapByteBufTest.java</pagestore.tests.heap>
     <!-- Ends a forked JVM that hangs, such as one stuck in a deadlock the tests are there to find. -->
     <pagestore.forkTimeoutSeconds>180</pagestore.forkTimeoutSeconds>
-    <pagestore.tests.lowMemory>**/PageStoreLowMemoryTest.java, **/PageStoreAccountingTest.java, **/PageStoreCrossThreadTest.java</pagestore.tests.lowMemory>
+    <pagestore.tests.lowMemory>**/PageStoreLowMemoryTest.java, **/PageStoreAccountingTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreJfrBufferEventTest.java</pagestore.tests.lowMemory>
   </properties>
 
   <dependencies>
@@ -178,6 +178,26 @@
                   <systemPropertyVariables>
                     <logback.configurationFile>${logging.config}</logback.configurationFile>
                     <logLevel>warn</logLevel>
+                    <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                  </systemPropertyVariables>
+                  <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} -Dio.netty.bootstrap.extensions=serviceload -Dio.netty.eventLoopThreads=2 --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
+                  <trimStackTrace>false</trimStackTrace>
+                </configuration>
+              </execution>
+              <!-- mmap opted in with no regions: they are malloc'd segments all the same. -->
+              <execution>
+                <id>test-mmap-region-zero</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <configuration>
+                  <test>PageStoreMmapOptInTest</test>
+                  <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
+                  <systemPropertyVariables>
+                    <logback.configurationFile>${logging.config}</logback.configurationFile>
+                    <logLevel>warn</logLevel>
+                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
+                    <io.netty.allocator.pagestore.segmentRegionSize>0</io.netty.allocator.pagestore.segmentRegionSize>
                     <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} -Dio.netty.bootstrap.extensions=serviceload -Dio.netty.eventLoopThreads=2 --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
@@ -444,6 +464,80 @@
                 <io.netty.buffer.checkAccessible>false</io.netty.buffer.checkAccessible>
                 <pagestore.test.uncheckedAccessExecution>true</pagestore.test.uncheckedAccessExecution>
               </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <!-- The size and delay properties are read once: one JVM each for values below, inside and above the ranges. -->
+          <execution>
+            <id>test-config-low</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <test>PageStoreConfigTest</test>
+              <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
+              <systemPropertyVariables>
+                <pagestore.test.configExecution>true</pagestore.test.configExecution>
+                <io.netty.allocator.pagestore.segmentSize>1</io.netty.allocator.pagestore.segmentSize>
+                <io.netty.allocator.pagestore.segmentRegionSize>1</io.netty.allocator.pagestore.segmentRegionSize>
+                <io.netty.allocator.pagestore.heapSegmentSize>1</io.netty.allocator.pagestore.heapSegmentSize>
+                <io.netty.allocator.pagestore.segmentPurgeDelay>1</io.netty.allocator.pagestore.segmentPurgeDelay>
+                <pagestore.test.expect.segmentSize>2097152</pagestore.test.expect.segmentSize>
+                <pagestore.test.expect.segmentRegionSize>4194304</pagestore.test.expect.segmentRegionSize>
+                <pagestore.test.expect.heapSegmentSize>196608</pagestore.test.expect.heapSegmentSize>
+                <pagestore.test.expect.purgeDelayMillis>10</pagestore.test.expect.purgeDelayMillis>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>test-config-rounded</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <test>PageStoreConfigTest</test>
+              <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
+              <systemPropertyVariables>
+                <pagestore.test.configExecution>true</pagestore.test.configExecution>
+                <io.netty.allocator.pagestore.segmentSize>3670016</io.netty.allocator.pagestore.segmentSize>
+                <io.netty.allocator.pagestore.segmentRegionSize>24117248</io.netty.allocator.pagestore.segmentRegionSize>
+                <io.netty.allocator.pagestore.heapSegmentSize>656360</io.netty.allocator.pagestore.heapSegmentSize>
+                <io.netty.allocator.pagestore.segmentPurgeDelay>5000</io.netty.allocator.pagestore.segmentPurgeDelay>
+                <pagestore.test.expect.segmentSize>4194304</pagestore.test.expect.segmentSize>
+                <pagestore.test.expect.segmentRegionSize>25165824</pagestore.test.expect.segmentRegionSize>
+                <pagestore.test.expect.heapSegmentSize>655360</pagestore.test.expect.heapSegmentSize>
+                <pagestore.test.expect.purgeDelayMillis>5000</pagestore.test.expect.purgeDelayMillis>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <execution>
+            <id>test-config-high</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <test>PageStoreConfigTest</test>
+              <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
+              <systemPropertyVariables>
+                <pagestore.test.configExecution>true</pagestore.test.configExecution>
+                <io.netty.allocator.pagestore.segmentSize>2147483647</io.netty.allocator.pagestore.segmentSize>
+                <io.netty.allocator.pagestore.segmentRegionSize>2147483647</io.netty.allocator.pagestore.segmentRegionSize>
+                <io.netty.allocator.pagestore.heapSegmentSize>2147483647</io.netty.allocator.pagestore.heapSegmentSize>
+                <io.netty.allocator.pagestore.segmentPurgeDelay>100000000</io.netty.allocator.pagestore.segmentPurgeDelay>
+                <pagestore.test.expect.segmentSize>4194304</pagestore.test.expect.segmentSize>
+                <pagestore.test.expect.segmentRegionSize>268435456</pagestore.test.expect.segmentRegionSize>
+                <pagestore.test.expect.heapSegmentSize>4194304</pagestore.test.expect.heapSegmentSize>
+                <pagestore.test.expect.purgeDelayMillis>600000</pagestore.test.expect.purgeDelayMillis>
+              </systemPropertyVariables>
+            </configuration>
+          </execution>
+          <!-- The refused charge fills Netty's counter: a JVM of its own, with the counter on. -->
+          <execution>
+            <id>test-reclaim-event</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <test>PageStoreReclaimEventTest</test>
             </configuration>
           </execution>
           <!-- Low-memory mode is read when the class loads, so each mode needs a JVM of its own. -->

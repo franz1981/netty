@@ -90,7 +90,7 @@ final class PageStoreConfig {
         return Math.round((double) value / unit) * unit;
     }
 
-    static long clampPurgeDelayMillis(long millis) {
+    private static long clampPurgeDelayMillis(long millis) {
         return clamp(millis, 10, 600000);
     }
 
@@ -98,7 +98,7 @@ final class PageStoreConfig {
         return Long.SIZE * segmentSize;
     }
 
-    static int clampRegionSize(int size, int segmentSize) {
+    private static int clampRegionSize(int size, int segmentSize) {
         if (size == 0) {
             return 0;
         }
@@ -112,7 +112,7 @@ final class PageStoreConfig {
         return (int) clamp(round(size, REGION_ALIGNMENT_BYTES), min, max);
     }
 
-    static int clampHeapSegmentSize(int size) {
+    private static int clampHeapSegmentSize(int size) {
         return (int) clamp(size / SLICE_SIZE_BYTES, MIN_HEAP_SEGMENT_SLICES, Long.SIZE) * SLICE_SIZE_BYTES;
     }
 
@@ -127,10 +127,6 @@ final class PageStoreConfig {
     final int regionAlignment;
     /** Size of a {@code malloc}'d region of one segment; 0: none. */
     final int mallocRegionSize;
-
-    PageStoreConfig(int segmentSize, int sliceSize, long purgeDelayNanos, int regionSize, int regionAlignment) {
-        this(segmentSize, sliceSize, purgeDelayNanos, regionSize, regionAlignment, 0);
-    }
 
     PageStoreConfig(int segmentSize, int sliceSize, long purgeDelayNanos, int regionSize, int regionAlignment,
                     int mallocRegionSize) {

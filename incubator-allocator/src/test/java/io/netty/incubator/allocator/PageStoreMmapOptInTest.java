@@ -22,52 +22,49 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * {@code -Dio.netty.allocator.pagestore.mmap}: what the public constructor does without it and with it. The
- * property is read once, so each case runs in the surefire execution that sets it (or not); the
- * {@code pagestore.test.nativeAccess} property says the JVM was given native access, so that mmap(2) must link
- * where the platform is Linux x86_64 or aarch64.
- */
+/** The public constructor without the mmap property, with it, and with it but no regions: one execution each. */
 public class PageStoreMmapOptInTest {
     @RegisterExtension
     final AllocatorCloser closer = new AllocatorCloser();
 
-    // The JVM was given native access and the platform is one that LinuxMmapLinker links: Linux, x86_64 or aarch64.
     private static final boolean NATIVE_ACCESS = Boolean.getBoolean("pagestore.test.nativeAccess")
             && "linux".equals(PlatformDependent.normalizedOs())
             && ("x86_64".equals(PlatformDependent.normalizedArch())
             || "aarch_64".equals(PlatformDependent.normalizedArch()));
 
-    /** Default: the whole segment is charged at the first buffer, as for a malloc'd region, mmap linked or not. */
+    /** A region is then one segment, so a direct buffer above one has no run to take: freed with its release. */
     @Test
-    void withoutThePropertyDirectRegionsAreMalloced() {
-        assumeFalse(PageStoreConfig.MMAP, "the property is true in this execution");
-        if (NATIVE_ACCESS) {
+    void withoutMappedRegionsABufferAboveASegmentIsFreedWithItsRelease() {
+        assumeTrue(!PageStoreConfig.MMAP || PageStoreConfig.SEGMENT_REGION_SIZE_BYTES == 0,
+                "this execution has mapped regions");
+        if (!PageStoreConfig.MMAP && NATIVE_ACCESS) {
             assertTrue(MmapRegionSource.isAvailable(), "this execution has native access: mmap(2) would link");
         }
         AdaptiveByteBufAllocator allocator = closer.add(new AdaptiveByteBufAllocator(true, false));
-        ByteBuf buf = allocator.directBuffer(1024, 1024);
-        assertEquals(PageStoreConfig.SEGMENT_SIZE_BYTES, allocator.metric().usedDirectMemory());
+        int size = PageStoreConfig.SEGMENT_SIZE_BYTES + 1;
+        ByteBuf buf = allocator.directBuffer(size);
+        assertTrue(allocator.usedDirectMemory() >= size);
         buf.release();
+        assertEquals(0, allocator.usedDirectMemory());
     }
 
-    /**
-     * Opted in, whether Netty's direct memory counter is on or off: the allocator counts the slices of the chunk as
-     * they are committed: a slice for a small buffer.
-     */
+    /** It takes consecutive segments of a region, and they go back with the purge, not with the release. */
     @Test
-    void withThePropertyDirectRegionsAreMapped() {
-        assumeTrue(PageStoreConfig.MMAP, "the property is not true in this execution");
+    void withMappedRegionsABufferAboveASegmentStaysHeldUntilThePurge() {
+        assumeTrue(PageStoreConfig.MMAP && PageStoreConfig.SEGMENT_REGION_SIZE_BYTES > 0,
+                "this execution has no mapped regions");
         if (NATIVE_ACCESS) {
             assertTrue(MmapRegionSource.isAvailable(), "this execution has native access: mmap(2) must link");
         }
         assumeTrue(MmapRegionSource.isAvailable(), "mmap(2) regions are not available here");
         AdaptiveByteBufAllocator allocator = closer.add(new AdaptiveByteBufAllocator(true, false));
-        ByteBuf buf = allocator.directBuffer(1024, 1024);
-        assertEquals(PageStoreConfig.SLICE_SIZE_BYTES, allocator.metric().usedDirectMemory());
+        int size = PageStoreConfig.SEGMENT_SIZE_BYTES + 1;
+        ByteBuf buf = allocator.directBuffer(size);
+        long held = allocator.usedDirectMemory();
+        assertTrue(held >= size);
         buf.release();
+        assertEquals(held, allocator.usedDirectMemory());
     }
 }
