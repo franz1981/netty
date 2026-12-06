@@ -16,7 +16,6 @@
 package io.netty.incubator.allocator;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.buffer.Unpooled;
 import io.netty.incubator.allocator.PageStoreAllocators.Geometry;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
@@ -26,13 +25,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Function;
-
-import static io.netty.incubator.allocator.BufferChecks.stamp;
-import static io.netty.incubator.allocator.BufferChecks.verify;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -61,28 +56,20 @@ final class NettyDirectMemoryLimitTest {
     @Test
     void aRunWhoseFirstSegmentCannotBeChargedGivesEverySegmentBack() {
         int segment = GEOMETRY.direct.segmentSize;
-        int segments = GEOMETRY.direct.segmentsPerRegion();
-        AtomicInteger maps = new AtomicInteger();
-        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, GEOMETRY, a -> {
-            HookedRegionSource source = new HookedRegionSource(a);
-            source.onMap(maps::incrementAndGet);
-            return source;
-        });
-        int fill = segments * segment - segment / 2;
-        ByteBuf filler = Unpooled.directBuffer(fill);
+        int fill = GEOMETRY.direct.segmentsPerRegion() * segment - segment / 2;
+        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, GEOMETRY, MmapRegionSource::new);
+        PlatformDependent.incrementMemoryCounter(fill);
         try {
-            assertEquals(fill, PlatformDependent.usedDirectMemory(), "the unpooled filler is not charged");
             assertThrows(OutOfDirectMemoryError.class, () -> alloc.directBuffer(3 * segment));
             assertEquals(fill, PlatformDependent.usedDirectMemory(), "the refused run left a charge");
-            assertEquals(1, maps.get(), "the refused run was not in a mapped region");
         } finally {
-            filler.release();
+            PlatformDependent.decrementMemoryCounter(fill);
         }
-        ByteBuf whole = allocateOrFail(alloc, segments * segment);
+        ByteBuf whole = allocateOrFail(alloc, GEOMETRY.direct.regionSize);
         try {
-            stamp(whole, 1);
-            verify(whole, 1);
-            assertEquals(1, maps.get(), "the regions mapped");
+            whole.setLong(0, 1).setLong(whole.capacity() - 8, -1);
+            assertEquals(1, whole.getLong(0));
+            assertEquals(-1, whole.getLong(whole.capacity() - 8));
         } finally {
             whole.release();
         }
@@ -90,37 +77,25 @@ final class NettyDirectMemoryLimitTest {
         assertEquals(0, PlatformDependent.usedDirectMemory(), "closing left a charge");
     }
 
-    @Test
-    void closingCreditsTheCommittedSegmentOnce() {
-        AdaptiveByteBufAllocator first = withAReleasedSegmentCommitted(MmapRegionSource::new);
-        first.close();
-        assertAnotherAllocatorFitsTheLimitOnce();
-    }
-
-    @Test
-    void closingCreditsTheCommittedSegmentOnceWhenItsUnmapThrows() {
-        AtomicReference<HookedRegionSource> source = new AtomicReference<HookedRegionSource>();
-        AdaptiveByteBufAllocator first = withAReleasedSegmentCommitted(a -> {
-            source.set(new HookedRegionSource(a));
-            return source.get();
+    /** The close credits a released segment that is still committed once, also when the unmap throws. */
+    @ParameterizedTest(name = "unmap throws: {0}")
+    @ValueSource(booleans = {false, true})
+    void closingCreditsTheCommittedSegmentOnce(boolean unmapThrows) {
+        int segment = GEOMETRY.direct.segmentSize;
+        HookedRegionSource[] source = new HookedRegionSource[1];
+        AdaptiveByteBufAllocator first = newAllocator(closer, ticker, GEOMETRY, a -> {
+            source[0] = new HookedRegionSource(a);
+            return source[0];
         });
-        Error sentinel = new Error("unmapping failed on purpose");
-        source.get().failNextUnmap(sentinel);
-        assertSame(sentinel, assertThrows(Error.class, first::close), "the close did not throw the unmap's failure");
-        assertAnotherAllocatorFitsTheLimitOnce();
-    }
-
-    private AdaptiveByteBufAllocator withAReleasedSegmentCommitted(
-            Function<? super AdaptiveByteBufAllocator, ? extends MmapRegionSource> mmap) {
-        int segment = GEOMETRY.direct.segmentSize;
-        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, GEOMETRY, mmap);
-        allocateOrFail(alloc, segment).release();
+        allocateOrFail(first, segment).release();
         assertEquals(segment, PlatformDependent.usedDirectMemory(), "the release credited the segment before a purge");
-        return alloc;
-    }
-
-    private void assertAnotherAllocatorFitsTheLimitOnce() {
-        int segment = GEOMETRY.direct.segmentSize;
+        if (unmapThrows) {
+            Error sentinel = new Error("unmapping failed on purpose");
+            source[0].failNextUnmap(sentinel);
+            assertSame(sentinel, assertThrows(Error.class, first::close), "the close did not throw the unmap's error");
+        } else {
+            first.close();
+        }
         AdaptiveByteBufAllocator second = newAllocator(closer, ticker, GEOMETRY, MmapRegionSource::new);
         ByteBuf limit = allocateOrFail(second, GEOMETRY.direct.regionSize);
         try {

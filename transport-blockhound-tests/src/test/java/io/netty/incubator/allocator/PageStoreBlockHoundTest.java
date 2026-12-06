@@ -56,8 +56,7 @@ class PageStoreBlockHoundTest {
     private static final int SEGMENT_SIZE = 4 * 1024 * 1024;
     /** Mapped regions of two segments; without a region source, regions of one segment from the memory source. */
     private static final PageStoreConfig CONFIG = new PageStoreConfig(SEGMENT_SIZE, PageStoreConfig.SLICE_SIZE_BYTES,
-            AdaptivePoolingAllocator.Heap.DECAY_INTERVAL_NANOS, 2 * SEGMENT_SIZE,
-            PageStoreConfig.REGION_ALIGNMENT_BYTES, SEGMENT_SIZE);
+            TimeUnit.SECONDS.toNanos(10), 2 * SEGMENT_SIZE, PageStoreConfig.REGION_ALIGNMENT_BYTES, SEGMENT_SIZE);
 
     private final MockTicker ticker = Ticker.newMockTicker();
 

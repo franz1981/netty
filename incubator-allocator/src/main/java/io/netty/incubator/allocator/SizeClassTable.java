@@ -108,7 +108,7 @@ final class SizeClassTable {
      * class. Each divides the next and the segment, so chunks of a kind tile a segment with no tail and a free group of
      * a kind is a union of groups of the kinds below. 64 slices: 1, 8, 32; 63: 1, 7, 21; 7: 1, 7.
      */
-    static int[] pageKinds(int segmentSlices, int sliceSize) {
+    private static int[] pageKinds(int segmentSlices, int sliceSize) {
         int[] kinds = new int[4];
         int count = 0;
         kinds[count++] = 1;
@@ -150,7 +150,7 @@ final class SizeClassTable {
     }
 
     /** {@link #pageSlices}, or the next kind for an exact fit of fewer than {@link #MIN_EXACT_FIT_SLOTS} slots. */
-    static int slicesPerChunk(int sizeClass, int[] kinds, int sliceSize) {
+    private static int slicesPerChunk(int sizeClass, int[] kinds, int sliceSize) {
         int kind = pageSlices(sizeClass, kinds, sliceSize);
         int k = Arrays.binarySearch(kinds, kind);
         for (;;) {
@@ -165,7 +165,7 @@ final class SizeClassTable {
     }
 
     /** Those that fit, less one an exact fit gives up for a second colour (not the 32-byte class). */
-    static int slotsPerChunk(int sizeClass, int chunkSize) {
+    private static int slotsPerChunk(int sizeClass, int chunkSize) {
         int slots = chunkSize / sizeClass;
         int room = chunkSize - slots * sizeClass;
         return room < 1 << COLOUR_SHIFT && slots > 1 && room + sizeClass >= 1 << COLOUR_SHIFT ? slots - 1 : slots;

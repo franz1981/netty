@@ -29,7 +29,6 @@ import static io.netty.incubator.allocator.PageStoreConfig.REGION_ALIGNMENT_BYTE
 import static io.netty.incubator.allocator.PageStoreConfig.SEGMENT_REGION_SIZE_BYTES;
 import static io.netty.incubator.allocator.PageStoreConfig.SEGMENT_SIZE_BYTES;
 import static io.netty.incubator.allocator.PageStoreConfig.SLICE_SIZE_BYTES;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -60,9 +59,6 @@ final class PageStoreAllocators {
         /** Regions of 2 segments, the least a mapped region can be: a second region is soon needed. */
         SMALL_REGIONS(SEGMENT_SIZE_BYTES, 2 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
         FOUR_SEGMENT_REGIONS(SEGMENT_SIZE_BYTES, 4 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
-        /** Regions of two segments of 64 slices in every mode: a layout a test works out by hand. */
-        TWO_SEGMENTS_OF_64_SLICES(Long.SIZE * SLICE_SIZE_BYTES, 2 * Long.SIZE * SLICE_SIZE_BYTES,
-                PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
         EIGHT_SEGMENTS_OF_64_SLICES(Long.SIZE * SLICE_SIZE_BYTES, 8 * Long.SIZE * SLICE_SIZE_BYTES,
                 PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES);
 
@@ -153,12 +149,6 @@ final class PageStoreAllocators {
                 && MmapRegionSource.isAvailable();
     }
 
-    /** The bytes of a chunk of the size class of {@code size} under {@code config}: its page kind's slices. */
-    static int chunkSize(int size, PageStoreConfig config) {
-        int index = SizeClassTable.sizeClassIndex(size);
-        return new SizeClassTable(config).chunkSlices[index] * config.sliceSize;
-    }
-
     /**
      * What it takes for the allocator to give back what is free, whenever it does. The allocator does its housekeeping
      * from its allocation paths only, so time passes for it when the clock moves <em>and</em> a thread allocates: each
@@ -218,78 +208,6 @@ final class PageStoreAllocators {
                 (direct ? alloc.directBuffer(POOLED_BUFFER_SIZE) : alloc.heapBuffer(POOLED_BUFFER_SIZE)).release();
             }
         };
-    }
-
-    /** How many chunks of the larger page kind a heap keeps empty: the most that fit its kept bytes and its class. */
-    static int chunksKept() {
-        int chunk = chunkSize(POOLED_BUFFER_SIZE, Geometry.DEFAULTS.direct);
-        return Math.min(AdaptivePoolingAllocator.Heap.KEPT_EMPTY_BYTES / chunk,
-                AdaptivePoolingAllocator.SizeClassMagazine.KEPT_EMPTY_MAX_CHUNKS);
-    }
-
-    /**
-     * Sizes of {@code count} classes with one-slice chunks that nothing else here allocates from, the largest first:
-     * the chunks a heap keeps empty in all of them fill its kept bytes, at the most a class keeps each.
-     */
-    static int[] oneSliceClasses(PageStoreConfig config, int count) {
-        SizeClassTable table = new SizeClassTable(config);
-        int[] sizes = new int[count];
-        int found = 0;
-        for (int i = SizeClassTable.SIZES_COUNT - 1; i >= 0 && found < count; i--) {
-            int size = SizeClassTable.SIZES[i];
-            if (table.chunkSlices[i] == 1 && size != 1024 && size != 4096) {
-                sizes[found++] = size;
-            }
-        }
-        assertEquals(count, found, "classes with one-slice chunks");
-        return sizes;
-    }
-
-    /** Buffers of classes nothing else here allocates from fill the bytes a heap keeps empty, all released. */
-    static void fillKeptEmptyBytes(AdaptiveByteBufAllocator alloc, Memory kind) {
-        PageStoreConfig config = kind.config();
-        SizeClassTable table = new SizeClassTable(config);
-        int perClass = AdaptivePoolingAllocator.SizeClassMagazine.KEPT_EMPTY_MAX_CHUNKS;
-        int classes = AdaptivePoolingAllocator.Heap.KEPT_EMPTY_BYTES / config.sliceSize / perClass;
-        List<ByteBuf> held = new ArrayList<ByteBuf>();
-        for (int size : oneSliceClasses(config, classes)) {
-            int index = SizeClassTable.sizeClassIndex(size);
-            for (int i = 0; i < perClass * table.slots[index]; i++) {
-                held.add(kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size));
-            }
-        }
-        BufferChecks.releaseAll(held);
-    }
-
-    /** Buffers of the larger page kind filling exactly the chunks a heap keeps empty, all released. */
-    static void keepEmptyChunks(AdaptiveByteBufAllocator alloc) {
-        SizeClassTable table = new SizeClassTable(Geometry.DEFAULTS.direct);
-        int slots = table.slots[SizeClassTable.sizeClassIndex(POOLED_BUFFER_SIZE)];
-        List<ByteBuf> held = new ArrayList<ByteBuf>();
-        for (int i = 0; i < chunksKept() * slots; i++) {
-            held.add(alloc.directBuffer(POOLED_BUFFER_SIZE));
-        }
-        BufferChecks.releaseAll(held);
-    }
-
-    /**
-     * Allocates buffers of {@code size} until the allocator's used memory has risen {@code segments} times. With
-     * {@code malloc}'d regions and with heap regions a rise is one segment added, so the buffer that caused it is in
-     * the new segment: it goes to {@code kept}, every other buffer to {@code rest}. Releasing {@code rest} leaves one
-     * span in each segment, and the rest of the segment free.
-     */
-    static void allocateKeepingOnePerSegment(AdaptiveByteBufAllocator alloc, Memory kind, int size, int segments,
-            List<ByteBuf> kept, List<ByteBuf> rest) {
-        long used = 0;
-        for (int i = 0; kept.size() < segments; i++) {
-            if (i == 1 << 22) {
-                fail("used memory rose " + kept.size() + " times in " + i + " buffers of " + size + " bytes");
-            }
-            ByteBuf buf = kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size);
-            long now = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
-            (now > used ? kept : rest).add(buf);
-            used = now;
-        }
     }
 
     /** {@code count} direct buffers of {@code segment} bytes: a whole segment each. */

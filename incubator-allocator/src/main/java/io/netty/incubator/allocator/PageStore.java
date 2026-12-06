@@ -866,7 +866,7 @@ final class PageStore {
      * Netty's {@link OutOfDirectMemoryError}, or the JDK's for a direct buffer: "Cannot reserve N bytes of direct
      * buffer memory", "Direct buffer memory" before JDK 17. Any other, the Java heap's included, is not.
      */
-    static boolean isDirectMemoryLimit(OutOfMemoryError e) {
+    private static boolean isDirectMemoryLimit(OutOfMemoryError e) {
         if (e instanceof OutOfDirectMemoryError) {
             return true;
         }

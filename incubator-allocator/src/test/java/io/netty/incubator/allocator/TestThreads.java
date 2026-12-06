@@ -47,7 +47,18 @@ final class TestThreads {
 
         /** Waits for the thread to end and rethrows what it threw past its body, as the first of them. */
         Thread join() throws Exception {
-            thread.join();
+            boolean interrupted = false;
+            for (boolean joined = false; !joined;) {
+                try {
+                    thread.join();
+                    joined = true;
+                } catch (InterruptedException e) {
+                    interrupted = true;
+                }
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
             Throwable t = failure.get();
             if (t instanceof Exception) {
                 throw (Exception) t;

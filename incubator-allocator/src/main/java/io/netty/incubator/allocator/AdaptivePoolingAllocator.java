@@ -506,7 +506,7 @@ final class AdaptivePoolingAllocator {
      */
     static final class Heap {
         /** At most one decay per this interval. */
-        static final long DECAY_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(10);
+        private static final long DECAY_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(10);
         /**
          * Allocations between two checks of the decay interval; the store's purge check, which reads the clock, runs
          * on every count.
@@ -514,7 +514,7 @@ final class AdaptivePoolingAllocator {
         private static final long DECAY_MIN_ALLOCATIONS = 10000;
         /** A span counts as its size in units of the smallest size class. */
         private static final int COUNT_SHIFT = 5;
-        static final int KEPT_EMPTY_BYTES = 4 * 1024 * 1024;
+        private static final int KEPT_EMPTY_BYTES = 4 * 1024 * 1024;
 
         private final StampedLock lock;
         final Thread owner;
@@ -1001,8 +1001,8 @@ final class AdaptivePoolingAllocator {
      * instead.
      */
     static final class SizeClassMagazine {
-        static final int MAX_FULL_PROBE = 8;
-        static final int KEPT_EMPTY_MAX_CHUNKS = 4;
+        private static final int MAX_FULL_PROBE = 8;
+        private static final int KEPT_EMPTY_MAX_CHUNKS = 4;
         private static final int MAX_CHUNK_COLOURS = 16;
         final Heap heap;
 

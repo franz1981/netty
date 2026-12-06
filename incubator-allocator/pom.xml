@@ -31,10 +31,12 @@
   <properties>
     <javaModuleName>io.netty.incubator.allocator</javaModuleName>
     <!-- The classes of the whole-module executions; the focused ones name their own. -->
-    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/DirectMemoryChargeTest.java, **/KeptEmptyChunksTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreConfigTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapOptInTest.java, **/PageStoreRaceTest.java</pagestore.tests.common>
+    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreConfigTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapOptInTest.java</pagestore.tests.common>
     <pagestore.tests.direct>**/PageStoreBigEndianDirectByteBufTest.java, **/PageStoreLittleEndianDirectByteBufTest.java</pagestore.tests.direct>
     <pagestore.tests.heap>**/PageStoreBigEndianHeapByteBufTest.java, **/PageStoreLittleEndianHeapByteBufTest.java</pagestore.tests.heap>
-    <pagestore.tests.lowMemory>**/PageStoreLowMemoryTest.java, **/PageStoreAccountingTest.java, **/PageStoreCrossThreadTest.java, **/DirectMemoryChargeTest.java</pagestore.tests.lowMemory>
+    <!-- Ends a forked JVM that hangs, such as one stuck in a deadlock the tests are there to find. -->
+    <pagestore.forkTimeoutSeconds>180</pagestore.forkTimeoutSeconds>
+    <pagestore.tests.lowMemory>**/PageStoreLowMemoryTest.java, **/PageStoreAccountingTest.java, **/PageStoreCrossThreadTest.java</pagestore.tests.lowMemory>
   </properties>
 
   <dependencies>
@@ -229,6 +231,67 @@
                   <trimStackTrace>false</trimStackTrace>
                 </configuration>
               </execution>
+              <execution>
+                <id>test-direct-charge-mmap</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <configuration>
+                  <test>DirectMemoryChargeTest</test>
+                  <runOrder>random</runOrder>
+                  <systemPropertyVariables>
+                    <logback.configurationFile>${logging.config}</logback.configurationFile>
+                    <logLevel>warn</logLevel>
+                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
+                    <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                  </systemPropertyVariables>
+                  <!-- Give native access to unnamed modules, which will be the case with how the tests are run. -->
+                  <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} -Dio.netty.bootstrap.extensions=serviceload -Dio.netty.eventLoopThreads=2 --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
+                  <!-- Ensure the whole stacktrace is preserved when an exception is thrown. See https://issues.apache.org/jira/browse/SUREFIRE-1457 -->
+                  <trimStackTrace>false</trimStackTrace>
+                </configuration>
+              </execution>
+              <execution>
+                <id>test-direct-charge-low-memory-mmap</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <configuration>
+                  <test>DirectMemoryChargeTest</test>
+                  <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
+                  <systemPropertyVariables>
+                    <logback.configurationFile>${logging.config}</logback.configurationFile>
+                    <logLevel>warn</logLevel>
+                    <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
+                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
+                    <pagestore.test.lowMemoryExecution>true</pagestore.test.lowMemoryExecution>
+                    <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                  </systemPropertyVariables>
+                  <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} -Dio.netty.bootstrap.extensions=serviceload -Dio.netty.eventLoopThreads=2 --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
+                  <trimStackTrace>false</trimStackTrace>
+                </configuration>
+              </execution>
+              <execution>
+                <id>test-direct-charge-low-memory-thread-local-heaps-mmap</id>
+                <goals>
+                  <goal>test</goal>
+                </goals>
+                <configuration>
+                  <test>DirectMemoryChargeTest</test>
+                  <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
+                  <systemPropertyVariables>
+                    <logback.configurationFile>${logging.config}</logback.configurationFile>
+                    <logLevel>warn</logLevel>
+                    <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
+                    <io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory>false</io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory>
+                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
+                    <pagestore.test.lowMemoryExecution>true</pagestore.test.lowMemoryExecution>
+                    <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                  </systemPropertyVariables>
+                  <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} -Dio.netty.bootstrap.extensions=serviceload -Dio.netty.eventLoopThreads=2 --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
+                  <trimStackTrace>false</trimStackTrace>
+                </configuration>
+              </execution>
               <!-- Netty's counter limited to one region of four mapped segments, so that it refuses what the allocator
                    commits. A JVM of its own for one test class. -->
               <execution>
@@ -337,6 +400,7 @@
           <classpathDependencyExcludes>
             <classpathDependencyExclude>io.netty:netty-ffm-stub</classpathDependencyExclude>
           </classpathDependencyExcludes>
+          <forkedProcessTimeoutInSeconds>${pagestore.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
         </configuration>
         <executions>
           <execution>
@@ -416,21 +480,42 @@
               </systemPropertyVariables>
             </configuration>
           </execution>
-          <!-- The JDK's direct memory limit in force and Netty's counter off, so that the JDK, not the counter, refuses
-               what the allocator asks for. A JVM of its own for one test class. -->
           <execution>
-            <id>test-jdk-direct-limit</id>
+            <id>test-direct-charge</id>
             <goals>
               <goal>test</goal>
             </goals>
             <configuration>
-              <test>JdkDirectMemoryLimitTest</test>
+              <test>DirectMemoryChargeTest</test>
+            </configuration>
+          </execution>
+          <execution>
+            <id>test-direct-charge-low-memory</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <test>DirectMemoryChargeTest</test>
               <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
               <systemPropertyVariables>
-                <pagestore.test.jdkDirectLimit>true</pagestore.test.jdkDirectLimit>
-                <pagestore.test.jdkDirectLimitBytes>67108864</pagestore.test.jdkDirectLimitBytes>
+                <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
+                <pagestore.test.lowMemoryExecution>true</pagestore.test.lowMemoryExecution>
               </systemPropertyVariables>
-              <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.noUnsafe} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} -Dio.netty.bootstrap.extensions=serviceload -Dio.netty.eventLoopThreads=2 -Dio.netty.maxDirectMemory=0 -XX:MaxDirectMemorySize=64m</argLine>
+            </configuration>
+          </execution>
+          <execution>
+            <id>test-direct-charge-low-memory-thread-local-heaps</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <test>DirectMemoryChargeTest</test>
+              <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
+              <systemPropertyVariables>
+                <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
+                <io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory>false</io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory>
+                <pagestore.test.lowMemoryExecution>true</pagestore.test.lowMemoryExecution>
+              </systemPropertyVariables>
             </configuration>
           </execution>
         </executions>

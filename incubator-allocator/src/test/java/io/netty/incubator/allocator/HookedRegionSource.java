@@ -23,20 +23,12 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
 
-/**
- * A real {@link MmapRegionSource} that lets a test act at the points where the store calls it: the mapping of a
- * region, the purge of free slices or of a released run, and the unmap of a region. A callback runs before the call,
- * on the calling thread, which holds what the store holds there; a test uses it to make another thread meet that
- * thread at that point. It records the first failure of a hook, which the store would report as a failed mapping or
- * purge: a test calls {@link #assertNoHookFailure()} when it is over. It records the {@code {address, length}} of every
- * purge call, of every one that purged and of every region unmap, in call order.
- */
+/** A real {@link MmapRegionSource} whose map, purge and unmap a test hooks, fails on purpose and records. */
 final class HookedRegionSource extends MmapRegionSource {
     private final AtomicReference<Throwable> failNextMap = new AtomicReference<Throwable>();
     private final AtomicReference<Throwable> failNextPurge = new AtomicReference<Throwable>();
     private final AtomicReference<Throwable> failNextUnmap = new AtomicReference<Throwable>();
     private final AtomicReference<Throwable> hookFailure = new AtomicReference<Throwable>();
-    private final List<long[]> purgeCalls = new CopyOnWriteArrayList<long[]>();
     private final List<long[]> purged = new CopyOnWriteArrayList<long[]>();
     private final List<long[]> unmapped = new CopyOnWriteArrayList<long[]>();
     private volatile Runnable onMap;
@@ -86,10 +78,6 @@ final class HookedRegionSource extends MmapRegionSource {
         onPurge = hook;
     }
 
-    long[][] purgeCalls() {
-        return purgeCalls.toArray(new long[0][]);
-    }
-
     long[][] purged() {
         return purged.toArray(new long[0][]);
     }
@@ -130,7 +118,6 @@ final class HookedRegionSource extends MmapRegionSource {
 
     @Override
     void purge(long address, int length) {
-        purgeCalls.add(new long[] {address, length});
         Runnable hook = onPurge;
         if (hook != null) {
             run(hook);
