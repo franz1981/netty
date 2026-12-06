@@ -18,6 +18,7 @@ package io.netty.incubator.allocator;
 import io.netty.buffer.ByteBuf;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
+import io.netty.util.internal.PlatformDependent;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -38,7 +39,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * clock moves only when a test advances it: a purge happens when a test advances it past the delay and allocates.
  */
 final class PageStoreAllocators {
-    private static final long PURGE_DELAY_NANOS = TimeUnit.HOURS.toNanos(1);
+    static final long PURGE_DELAY_NANOS = TimeUnit.HOURS.toNanos(1);
     /** What each step of {@link #useUntilQuiet} moves the clock by. */
     private static final long STEP_NANOS = TimeUnit.HOURS.toNanos(2);
     /** How long the clock must move with nothing given back for {@link #useUntilQuiet} to return: 24 purge delays. */
@@ -56,11 +57,8 @@ final class PageStoreAllocators {
         /** Segments of 2 MiB, the least a segment can be, and the heap segments that follow from them. */
         TWO_MIB_SEGMENTS(2 * 1024 * 1024, PageStoreConfig.defaultRegionSize(2 * 1024 * 1024),
                 PageStoreConfig.clampHeapSegmentSize(2 * 1024 * 1024 - SLICE_SIZE_BYTES)),
-        /** Heap segments of 7 slices: an odd count, with a 3-slice size class not dividing it. */
-        SEVEN_SLICE_HEAP_SEGMENTS(SEGMENT_SIZE_BYTES, SEGMENT_REGION_SIZE_BYTES, 7 * SLICE_SIZE_BYTES),
         /** Regions of 2 segments, the least a mapped region can be: a second region is soon needed. */
         SMALL_REGIONS(SEGMENT_SIZE_BYTES, 2 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
-        THREE_SEGMENT_REGIONS(SEGMENT_SIZE_BYTES, 3 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
         FOUR_SEGMENT_REGIONS(SEGMENT_SIZE_BYTES, 4 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
         /** Regions of two segments of 64 slices in every mode: a layout a test works out by hand. */
         TWO_SEGMENTS_OF_64_SLICES(Long.SIZE * SLICE_SIZE_BYTES, 2 * Long.SIZE * SLICE_SIZE_BYTES,
@@ -109,6 +107,19 @@ final class PageStoreAllocators {
     static AdaptiveByteBufAllocator newAllocator(AllocatorCloser closer, Ticker ticker, Geometry geometry,
             Function<? super AdaptiveByteBufAllocator, ? extends MmapRegionSource> mmap) {
         return closer.add(new AdaptiveByteBufAllocator(true, true, geometry.direct, geometry.heap, mmap, ticker));
+    }
+
+    /** The public allocator's configuration with heap segments of three slices and the least direct segments. */
+    static AdaptiveByteBufAllocator withSmallSegments() {
+        int heapSegment = 3 * SLICE_SIZE_BYTES;
+        int directSegment = PageStoreConfig.clampSegmentSize(0);
+        PageStoreConfig direct = new PageStoreConfig(directSegment, SLICE_SIZE_BYTES,
+                PageStoreConfig.directDefaults().purgeDelayNanos, PageStoreConfig.defaultRegionSize(directSegment),
+                REGION_ALIGNMENT_BYTES, directSegment);
+        PageStoreConfig heap = new PageStoreConfig(heapSegment, SLICE_SIZE_BYTES,
+                PageStoreConfig.heapDefaults().purgeDelayNanos, 0, 0, heapSegment);
+        return new AdaptiveByteBufAllocator(!PlatformDependent.isExplicitNoPreferDirect(), false, direct, heap,
+                mmapWhereLinked(), Ticker.systemTicker());
     }
 
     /** The mapped regions where the JVM links mmap(2) and the property asks for them, else one-segment regions. */

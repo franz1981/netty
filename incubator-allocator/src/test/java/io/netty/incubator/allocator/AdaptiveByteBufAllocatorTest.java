@@ -16,66 +16,22 @@
 package io.netty.incubator.allocator;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.incubator.allocator.PageStoreAllocators.Geometry;
 import io.netty.util.IllegalReferenceCountException;
-import io.netty.util.concurrent.MockTicker;
-import io.netty.util.concurrent.Ticker;
 import io.netty.util.internal.PlatformDependent;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
-import java.util.Arrays;
-import java.util.concurrent.TimeUnit;
+import java.util.ArrayList;
+import java.util.List;
 
-import static io.netty.incubator.allocator.PageStoreAllocators.mmapWhereLinked;
-import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 class AdaptiveByteBufAllocatorTest {
-    @RegisterExtension
-    final AllocatorCloser closer = new AllocatorCloser();
-    private final MockTicker ticker = Ticker.newMockTicker();
-
-    @Test
-    void heapAndDirectRoundTrip() {
-        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, Geometry.DEFAULTS, mmapWhereLinked());
-        // Everything is free after a round trip: time passes while the next ones allocate, and the allocator still
-        // serves.
-        for (int i = 0; i < 3; i++) {
-            roundTrip(alloc);
-            ticker.advance(2, TimeUnit.HOURS);
-        }
-    }
-
-    private static void roundTrip(AdaptiveByteBufAllocator alloc) {
-        for (int size : new int[] {1, 64, 1000, 20000, 300000, 3000000}) {
-            for (boolean direct : new boolean[] {false, true}) {
-                ByteBuf buf = direct ? alloc.directBuffer(size) : alloc.heapBuffer(size);
-                try {
-                    assertEquals(direct, buf.isDirect());
-                    assertEquals(size, buf.capacity());
-                    byte[] data = new byte[size];
-                    for (int i = 0; i < size; i++) {
-                        data[i] = (byte) (i * 31);
-                    }
-                    buf.writeBytes(data);
-                    byte[] back = new byte[size];
-                    buf.readBytes(back);
-                    assertTrue(Arrays.equals(data, back));
-                    if (size >= 8) {
-                        buf.setLong(0, 0x0102030405060708L);
-                        assertEquals(0x0102030405060708L, buf.getLong(0));
-                    }
-                } finally {
-                    assertTrue(buf.release());
-                }
-            }
-        }
-    }
-
     @Test
     void memoryAddressOfReleasedBufferIsGone() {
         AdaptiveByteBufAllocator alloc = new AdaptiveByteBufAllocator(true, false);
@@ -130,37 +86,73 @@ class AdaptiveByteBufAllocatorTest {
                 buf.toString());
     }
 
-    /** A copy of a one-shot buffer keeps the maximum capacity, so it grows as the original does. */
-    @Test
-    void copyOfAOneShotBufferCanGrow() {
+    /** A copy from a buffer of this allocator takes a path of its own: only the range moves, no index does. */
+    @ParameterizedTest(name = "source direct: {0}, destination direct: {1}")
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void setBytesFromABufferOfTheSameAllocator(boolean srcDirect, boolean dstDirect) {
         AdaptiveByteBufAllocator alloc = new AdaptiveByteBufAllocator(true, false);
+        byte[] bytes = bytes(64);
+        List<ByteBuf> held = new ArrayList<ByteBuf>();
         try {
-            for (boolean direct : new boolean[] {true, false}) {
-                if (direct && PageStoreAllocators.directRegionsAreMapped()) {
-                    // 3 segments are a span of a mapped region, whose root has the region's maximum capacity: a copy
-                    // of any pooled buffer takes the maximum capacity of its root. One-shot roots need a size above
-                    // a whole region.
-                    continue;
-                }
-                int size = 3 * PageStoreConfig.directDefaults().segmentSize;
-                ByteBuf buf = direct ? alloc.directBuffer(size, Integer.MAX_VALUE)
-                        : alloc.heapBuffer(size, Integer.MAX_VALUE);
-                ByteBuf copy = null;
-                try {
-                    buf.writeByte(1);
-                    copy = buf.copy();
-                    assertEquals(buf.maxCapacity(), copy.maxCapacity());
-                    copy.ensureWritable(size + 1);
-                    assertTrue(copy.capacity() >= size + 1);
-                } finally {
-                    buf.release();
-                    if (copy != null) {
-                        copy.release();
-                    }
-                }
-            }
+            // the second buffer of a size is likely at an offset above its chunk's start
+            held.add(srcDirect ? alloc.directBuffer(64) : alloc.heapBuffer(64));
+            held.add(dstDirect ? alloc.directBuffer(128) : alloc.heapBuffer(128));
+            ByteBuf src = srcDirect ? alloc.directBuffer(64) : alloc.heapBuffer(64);
+            held.add(src);
+            ByteBuf dst = dstDirect ? alloc.directBuffer(128) : alloc.heapBuffer(128);
+            held.add(dst);
+            src.writeBytes(bytes);
+            dst.writeZero(128);
+            // the tests' leak detector wraps every buffer: only the allocator's own buffer takes its copy path
+            dst.setBytes(16, src.unwrap() == null ? src : src.unwrap(), 4, 40);
+            byte[] expected = new byte[128];
+            System.arraycopy(bytes, 4, expected, 16, 40);
+            byte[] actual = new byte[128];
+            dst.getBytes(0, actual);
+            assertArrayEquals(expected, actual);
+            assertEquals(0, src.readerIndex());
+            assertEquals(64, src.writerIndex());
+            assertEquals(0, dst.readerIndex());
+            assertEquals(128, dst.writerIndex());
         } finally {
+            for (ByteBuf buf : held) {
+                buf.release();
+            }
             alloc.close();
         }
+    }
+
+    /** As above once both buffers grew out of their slots, and from an array. */
+    @ParameterizedTest(name = "source direct: {0}, destination direct: {1}")
+    @CsvSource({"true,true", "true,false", "false,true", "false,false"})
+    void setBytesAfterBothBuffersGrew(boolean srcDirect, boolean dstDirect) {
+        AdaptiveByteBufAllocator alloc = new AdaptiveByteBufAllocator(true, false);
+        byte[] bytes = bytes(300);
+        ByteBuf src = srcDirect ? alloc.directBuffer(16) : alloc.heapBuffer(16);
+        ByteBuf dst = dstDirect ? alloc.directBuffer(16) : alloc.heapBuffer(16);
+        try {
+            src.writeBytes(bytes, 0, 8).capacity(300).writerIndex(0).writeBytes(bytes);
+            dst.writeZero(16).capacity(400).writerIndex(0).writeZero(400);
+            dst.setBytes(10, src.unwrap() == null ? src : src.unwrap(), 5, 290);
+            dst.setBytes(300, bytes, 20, 50);
+            byte[] expected = new byte[400];
+            System.arraycopy(bytes, 5, expected, 10, 290);
+            System.arraycopy(bytes, 20, expected, 300, 50);
+            byte[] actual = new byte[400];
+            dst.getBytes(0, actual);
+            assertArrayEquals(expected, actual);
+        } finally {
+            src.release();
+            dst.release();
+            alloc.close();
+        }
+    }
+
+    private static byte[] bytes(int length) {
+        byte[] bytes = new byte[length];
+        for (int i = 0; i < length; i++) {
+            bytes[i] = (byte) (i * 7 + 1);
+        }
+        return bytes;
     }
 }

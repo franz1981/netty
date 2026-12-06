@@ -19,7 +19,7 @@ import io.netty.buffer.AdaptiveBigEndianDirectByteBufTest;
 import io.netty.buffer.ByteBufAllocator;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
-/** The shared AdaptiveBigEndianDirectByteBufTest, on the page-store allocator. */
+/** The shared AdaptiveBigEndianDirectByteBufTest, on the page-store allocator with small segments. */
 public class PageStoreBigEndianDirectByteBufTest extends AdaptiveBigEndianDirectByteBufTest {
     /**
      * Set by {@link #newAllocator()}, which the superclass constructor calls: no initializer, which would run after
@@ -31,6 +31,6 @@ public class PageStoreBigEndianDirectByteBufTest extends AdaptiveBigEndianDirect
     @Override
     protected ByteBufAllocator newAllocator() {
         closer = new AllocatorCloser();
-        return closer.add(new AdaptiveByteBufAllocator());
+        return closer.add(PageStoreAllocators.withSmallSegments());
     }
 }

@@ -28,11 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/**
- * What the integrity tests check of buffers through the {@link ByteBuf} API alone: every byte of a buffer is set to
- * a value of its own and read back, and the writable ranges of the live buffers do not overlap.
- */
+/** Content and disjointness checks through the {@link ByteBuf} API alone, every byte a piece at a time. */
 final class BufferChecks {
+    /** The most bytes one access copies: under paranoid leak detection each access captures a stack trace. */
+    private static final int PIECE_BYTES = 64 * 1024;
+
     private BufferChecks() {
     }
 
@@ -44,41 +44,44 @@ final class BufferChecks {
         return x ^ x >>> 32;
     }
 
-    /** Bytes {@code from} to {@code to} of the pattern of {@code seed}, as {@link ByteBuf#setLong} lays them out. */
-    private static byte[] pattern(long seed, int from, int to) {
-        byte[] bytes = new byte[to - from];
+    /** {@code length} bytes of the pattern of {@code seed} from {@code from}, as {@link ByteBuf#setLong} lays them. */
+    private static void pattern(long seed, int from, byte[] bytes, int length) {
         long w = 0;
-        for (int j = from; j < to; j++) {
+        for (int j = from; j < from + length; j++) {
             if (j == from || (j & 7) == 0) {
                 w = word(seed, j >>> 3);
             }
             bytes[j - from] = (byte) (w >>> (7 - (j & 7)) * 8);
         }
-        return bytes;
     }
 
-    /**
-     * Sets bytes {@code from} to {@code to} of {@code buf} to the pattern of {@code seed}; the indices are kept. One
-     * access per call, as {@link #verify} reads: with paranoid leak detection every access keeps a record with a
-     * stack trace for as long as the buffer lives.
-     */
+    /** Sets bytes {@code from} to {@code to} of {@code buf} to the pattern of {@code seed}; the indices are kept. */
     static void stamp(ByteBuf buf, long seed, int from, int to) {
-        buf.setBytes(from, pattern(seed, from, to));
+        byte[] piece = new byte[Math.min(to - from, PIECE_BYTES)];
+        for (int at = from; at < to; at += piece.length) {
+            int length = Math.min(piece.length, to - at);
+            pattern(seed, at, piece, length);
+            buf.setBytes(at, piece, 0, length);
+        }
     }
 
     static void stamp(ByteBuf buf, long seed) {
         stamp(buf, seed, 0, buf.capacity());
     }
 
-    /** Asserts that bytes 0 to {@code to} of {@code buf} are the pattern of {@code seed}, read in one access. */
+    /** Asserts that bytes 0 to {@code to} of {@code buf} are the pattern of {@code seed}. */
     static void verify(ByteBuf buf, long seed, int to) {
-        byte[] expected = pattern(seed, 0, to);
-        byte[] actual = new byte[to];
-        buf.getBytes(0, actual);
-        for (int j = 0; j < to; j++) {
-            if (expected[j] != actual[j]) {
-                assertEquals(expected[j], actual[j], "byte " + j + " of a buffer of " + buf.capacity()
-                        + " bytes with the pattern " + seed);
+        byte[] actual = new byte[Math.min(to, PIECE_BYTES)];
+        byte[] expected = new byte[actual.length];
+        for (int at = 0; at < to; at += actual.length) {
+            int length = Math.min(actual.length, to - at);
+            buf.getBytes(at, actual, 0, length);
+            pattern(seed, at, expected, length);
+            for (int j = 0; j < length; j++) {
+                if (expected[j] != actual[j]) {
+                    assertEquals(expected[j], actual[j], "byte " + (at + j) + " of a buffer of " + buf.capacity()
+                            + " bytes with the pattern " + seed);
+                }
             }
         }
     }

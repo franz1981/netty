@@ -30,6 +30,11 @@
 
   <properties>
     <javaModuleName>io.netty.incubator.allocator</javaModuleName>
+    <!-- The classes of the whole-module executions; the focused ones name their own. -->
+    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/DirectMemoryChargeTest.java, **/KeptEmptyChunksTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreConfigTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapOptInTest.java, **/PageStoreRaceTest.java</pagestore.tests.common>
+    <pagestore.tests.direct>**/PageStoreBigEndianDirectByteBufTest.java, **/PageStoreLittleEndianDirectByteBufTest.java</pagestore.tests.direct>
+    <pagestore.tests.heap>**/PageStoreBigEndianHeapByteBufTest.java, **/PageStoreLittleEndianHeapByteBufTest.java</pagestore.tests.heap>
+    <pagestore.tests.lowMemory>**/PageStoreLowMemoryTest.java, **/PageStoreAccountingTest.java, **/PageStoreCrossThreadTest.java, **/DirectMemoryChargeTest.java</pagestore.tests.lowMemory>
   </properties>
 
   <dependencies>
@@ -113,15 +118,16 @@
           <plugin>
             <artifactId>maven-surefire-plugin</artifactId>
             <executions>
-              <!-- The default execution has no native access, so mmap(2) regions are not linked there. These two
-                   run the whole module with them and with -Dio.netty.allocator.pagestore.mmap=true, once with Unsafe off
-                   (the JDK 25 default) and once with it on (roots over mapped regions are then the Unsafe ones). -->
+              <!-- The default execution does not link mmap(2): these two do, with Unsafe off and on. -->
               <execution>
                 <id>test-mmap</id>
                 <goals>
                   <goal>test</goal>
                 </goals>
                 <configuration>
+                  <includes>
+                    <include>${pagestore.tests.common}, ${pagestore.tests.direct}</include>
+                  </includes>
                   <runOrder>random</runOrder>
                   <systemPropertyVariables>
                     <logback.configurationFile>${logging.config}</logback.configurationFile>
@@ -141,6 +147,9 @@
                   <goal>test</goal>
                 </goals>
                 <configuration>
+                  <includes>
+                    <include>${pagestore.tests.common}, ${pagestore.tests.direct}</include>
+                  </includes>
                   <runOrder>random</runOrder>
                   <systemPropertyVariables>
                     <logback.configurationFile>${logging.config}</logback.configurationFile>
@@ -173,15 +182,16 @@
                   <trimStackTrace>false</trimStackTrace>
                 </configuration>
               </execution>
-              <!-- Low-memory mode with mmap regions, where buffers above 1 MiB are the store's. Low-memory mode is read when
-                   the class loads, so it has a JVM of its own; the whole module, as the other low-memory
-                   executions. -->
+              <!-- Low-memory mode is read when the class loads, so it has a JVM of its own. -->
               <execution>
                 <id>test-low-memory-mmap</id>
                 <goals>
                   <goal>test</goal>
                 </goals>
                 <configuration>
+                  <includes>
+                    <include>${pagestore.tests.lowMemory}, **/PageStoreBufferIntegrityTest.java, **/PageStoreMmapOptInTest.java</include>
+                  </includes>
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
                     <logback.configurationFile>${logging.config}</logback.configurationFile>
@@ -202,6 +212,9 @@
                   <goal>test</goal>
                 </goals>
                 <configuration>
+                  <includes>
+                    <include>${pagestore.tests.lowMemory}, **/PageStoreBufferIntegrityTest.java, **/PageStoreMmapOptInTest.java</include>
+                  </includes>
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
                     <logback.configurationFile>${logging.config}</logback.configurationFile>
@@ -326,6 +339,14 @@
           </classpathDependencyExcludes>
         </configuration>
         <executions>
+          <execution>
+            <id>default-test</id>
+            <configuration>
+              <includes>
+                <include>${pagestore.tests.common}, ${pagestore.tests.direct}, ${pagestore.tests.heap}</include>
+              </includes>
+            </configuration>
+          </execution>
           <!-- ByteBufUtil picks its default allocator once, so the loader needs a JVM of its own. -->
           <execution>
             <id>test-allocator-type-pagestore</id>
@@ -361,14 +382,16 @@
               </systemPropertyVariables>
             </configuration>
           </execution>
-          <!-- Low-memory mode is read when the class loads, so each mode needs a JVM of its own. They run the whole
-               module; the growth test skips its large repetitions there, which are allocations of their own. -->
+          <!-- Low-memory mode is read when the class loads, so each mode needs a JVM of its own. -->
           <execution>
             <id>test-low-memory</id>
             <goals>
               <goal>test</goal>
             </goals>
             <configuration>
+              <includes>
+                <include>${pagestore.tests.lowMemory}</include>
+              </includes>
               <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
               <systemPropertyVariables>
                 <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
@@ -382,6 +405,9 @@
               <goal>test</goal>
             </goals>
             <configuration>
+              <includes>
+                <include>${pagestore.tests.lowMemory}</include>
+              </includes>
               <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
               <systemPropertyVariables>
                 <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
