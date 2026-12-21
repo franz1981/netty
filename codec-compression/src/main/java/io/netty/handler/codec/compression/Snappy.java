@@ -348,6 +348,9 @@ public final class Snappy {
                 }
                 out.ensureWritable(uncompressedLength);
                 state = State.READING_TAG;
+                if (SnappyBlockDecoder.canDecode(in, out, uncompressedLength)) {
+                    written = SnappyBlockDecoder.decode(in, out, uncompressedLength);
+                }
                 // fall through
             case READING_TAG:
                 if (!in.isReadable()) {
