@@ -56,33 +56,56 @@ final class SnappyBlockDecoder {
         int base = out.writerIndex();
         int op = base;
         int end = in.writerIndex();
-        // The extra bytes of a short store are inside the reserved output. Only
-        // advance the local cursor by the actual length and publish it once on exit.
         while (ip <= end - MIN_INPUT && op - base <= length - MIN_OUTPUT) {
+            long indices = decodeShortLiteralsAndCopies(in, ip, out, op, base, end, length);
+            ip = (int) (indices >>> 32);
+            op = (int) indices;
+            if (ip > end - MIN_INPUT || op - base > length - MIN_OUTPUT) {
+                break;
+            }
+
+            // Only longer literals can resume here. Leave unsupported or invalid copies to Snappy.
+            int word = in.getIntLE(ip);
+            int tag = word & 0xff;
+            if ((tag & 3) != 0) {
+                break;
+            }
+            int literal = 1 + (tag >>> 2);
+            int data = ip + 1;
+            if (literal > 60) {
+                int extra = literal - 60;
+                if (extra > 2) {
+                    break;
+                }
+                data += extra;
+                literal = 1 + (word >>> 8 & (extra == 1 ? 0xff : 0xffff));
+            }
+            if (literal > end - data || literal > length - (op - base)) {
+                break;
+            }
+            in.getBytes(data, out, op, literal);
+            ip = data + literal;
+            op += literal;
+        }
+        in.readerIndex(ip);
+        out.writerIndex(op);
+        return op - base;
+    }
+
+    // Keep the variable-length literal handling out of the inner loop. Return both local
+    // cursors in one long so we only publish the ByteBuf indices at the end of the block.
+    private static long decodeShortLiteralsAndCopies(ByteBuf in, int ip, ByteBuf out, int op,
+                                                     int base, int end, int length) {
+        do {
             long header = in.getLongLE(ip);
             int word = (int) header;
             int tag = word & 0xff;
             if ((tag & 3) == 0) {
                 int literal = 1 + (tag >>> 2);
                 if (literal > 7) {
-                    int extra = 0;
-                    if (literal > 60) {
-                        extra = literal - 60;
-                        if (extra > 2) {
-                            break;
-                        }
-                        literal = 1 + (word >>> 8 & (extra == 1 ? 0xff : 0xffff));
-                    }
-                    int data = ip + 1 + extra;
-                    if (literal > end - data || literal > length - (op - base)) {
-                        break;
-                    }
-                    copyLiteral(in, data, out, op, literal);
-                    ip = data + literal;
-                    op += literal;
-                    continue;
+                    break;
                 }
-
+                // The extra bytes of this store are inside the reserved output.
                 out.setLongLE(op, header >>> 8);
                 op += literal;
                 ip += literal + 1;
@@ -101,21 +124,17 @@ final class SnappyBlockDecoder {
             if (offset == 0 || offset > op - base || count > length - (op - base)) {
                 break;
             }
-            if (offset < 8) {
+            ip += 1 + (tag & 3);
+            if (count <= 8 && offset >= 8) {
+                out.setLongLE(op, out.getLongLE(op - offset));
+            } else if (offset < 8) {
                 repeat(out, op, offset, count);
             } else {
-                // Forward copies are safe one word at a time for offsets of at least eight.
-                out.setLongLE(op, out.getLongLE(op - offset));
-                if (count > 8) {
-                    copyTail(out, op, offset, count);
-                }
+                copy(out, op, offset, count);
             }
-            ip += 1 + (tag & 3);
             op += count;
-        }
-        in.readerIndex(ip);
-        out.writerIndex(op);
-        return op - base;
+        } while (ip <= end - MIN_INPUT && op - base <= length - MIN_OUTPUT);
+        return (long) ip << 32 | op;
     }
 
     private static void repeat(ByteBuf out, int op, int offset, int count) {
@@ -133,28 +152,15 @@ final class SnappyBlockDecoder {
         }
     }
 
-    private static void copyLiteral(ByteBuf in, int data, ByteBuf out, int op, int length) {
-        // An extended length can also encode a short literal.
-        if (length < 8) {
-            for (int i = 0; i < length; i++) {
-                out.setByte(op + i, in.getByte(data + i));
-            }
-        } else {
-            int last = length - 8;
-            for (int i = 0; i < last; i += 8) {
-                out.setLongLE(op + i, in.getLongLE(data + i));
-            }
-            out.setLongLE(op + last, in.getLongLE(data + last));
+    private static void copy(ByteBuf out, int op, int offset, int count) {
+        int src = op - offset;
+        // A back-reference can extend into the bytes it produces. After each full
+        // period the same bytes can be reused.
+        while (count > offset) {
+            out.getBytes(src, out, op, offset);
+            op += offset;
+            count -= offset;
         }
-    }
-
-    private static void copyTail(ByteBuf out, int op, int offset, int count) {
-        // End the last word exactly at the copy boundary. It can overlap the
-        // previous store, including when that store supplied some of its input.
-        int last = count - 8;
-        for (int i = 8; i < last; i += 8) {
-            out.setLongLE(op + i, out.getLongLE(op + i - offset));
-        }
-        out.setLongLE(op + last, out.getLongLE(op + last - offset));
+        out.getBytes(src, out, op, count);
     }
 }

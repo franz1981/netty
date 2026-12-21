@@ -539,7 +539,11 @@ public final class Snappy {
             return NOT_ENOUGH_INPUT;
         }
 
-        out.writeBytes(in, length);
+        if (in.isContiguous() && out.isContiguous()) {
+            in.readBytes(out.ensureWritable(length), length);
+        } else {
+            out.writeBytes(in, length);
+        }
         return length;
     }
 
