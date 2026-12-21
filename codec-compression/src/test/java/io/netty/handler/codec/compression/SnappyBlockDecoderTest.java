@@ -70,6 +70,26 @@ class SnappyBlockDecoderTest {
     }
 
     @Test
+    void decodeDisjointSlicesOfOneHeapArray() {
+        ByteBuf buffer = Unpooled.buffer(1024, 1024);
+        try {
+            ByteBuf in = buffer.slice(0, 512).clear();
+            ByteBuf out = buffer.slice(512, 512).clear();
+            in.writeByte(0x80).writeByte(4).writeByte(0).writeByte(42);
+            for (int i = 0; i < 7; i++) {
+                in.writeByte(2 | 63 << 2).writeShortLE(1);
+            }
+            in.writeByte(2 | 62 << 2).writeShortLE(1);
+            new Snappy().decode(in, out);
+            assertThat(in.readableBytes()).isZero();
+            assertThat(out.writerIndex()).isEqualTo(512);
+            assertThat(ByteBufUtil.getBytes(out)).containsOnly((byte) 42);
+        } finally {
+            buffer.release();
+        }
+    }
+
+    @Test
     void resumeAtEverySplitAfterPreamble() {
         ByteBuf in = Unpooled.buffer();
         ByteBuf out = Unpooled.buffer(512, 512);

@@ -66,11 +66,12 @@ final class SnappyBlockDecoder {
         if (PlatformDependent.hasVarHandle() && in.hasArray() && out.hasArray()) {
             src = in.array();
             dst = out.array();
-            if (src == dst) {
-                return 0;
-            }
             source = in.arrayOffset() + in.readerIndex();
             base = out.arrayOffset() + out.writerIndex();
+            // Pooled buffers often occupy distinct regions of the same array.
+            if (src == dst && source < base + length && base < source + in.readableBytes()) {
+                return 0;
+            }
         } else {
             ByteBuffer input = in.internalNioBuffer(in.readerIndex(), in.readableBytes());
             ByteBuffer output = out.internalNioBuffer(out.writerIndex(), length);
