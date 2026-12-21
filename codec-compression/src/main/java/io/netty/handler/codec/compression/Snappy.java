@@ -334,6 +334,10 @@ public final class Snappy {
     }
 
     public void decode(ByteBuf in, ByteBuf out) {
+        decode(in, out, false);
+    }
+
+    void decode(ByteBuf in, ByteBuf out, boolean preserveInputMark) {
         while (in.isReadable()) {
             switch (state) {
             case READING_PREAMBLE:
@@ -369,7 +373,7 @@ public final class Snappy {
                 }
                 break;
             case READING_LITERAL:
-                int literalWritten = decodeLiteral(tag, in, out);
+                int literalWritten = decodeLiteral(tag, in, out, preserveInputMark);
                 if (literalWritten != NOT_ENOUGH_INPUT) {
                     state = State.READING_TAG;
                     written += literalWritten;
@@ -497,7 +501,14 @@ public final class Snappy {
      * @return The number of bytes appended to the output buffer, or -1 to indicate "try again later"
      */
     static int decodeLiteral(byte tag, ByteBuf in, ByteBuf out) {
-        in.markReaderIndex();
+        return decodeLiteral(tag, in, out, false);
+    }
+
+    private static int decodeLiteral(byte tag, ByteBuf in, ByteBuf out, boolean preserveInputMark) {
+        int start = in.readerIndex();
+        if (!preserveInputMark) {
+            in.markReaderIndex();
+        }
         int length;
         switch(tag >> 2 & 0x3F) {
         case 60:
@@ -535,7 +546,11 @@ public final class Snappy {
         length += 1;
 
         if (in.readableBytes() < length) {
-            in.resetReaderIndex();
+            if (preserveInputMark) {
+                in.readerIndex(start);
+            } else {
+                in.resetReaderIndex();
+            }
             return NOT_ENOUGH_INPUT;
         }
 
