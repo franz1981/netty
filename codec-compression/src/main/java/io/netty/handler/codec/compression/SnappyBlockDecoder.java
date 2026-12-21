@@ -60,6 +60,12 @@ final class SnappyBlockDecoder {
             long indices = decodeShortLiteralsAndCopies(in, ip, out, op, base, end, length);
             ip = (int) (indices >>> 32);
             op = (int) indices;
+            // A complemented cursor requests a fresh fast-path guard. A nonnegative
+            // cursor points to a literal, a fallback element or the tail.
+            if (ip < 0) {
+                ip = ~ip;
+                continue;
+            }
             if (ip > end - MIN_INPUT || op - base > length - MIN_OUTPUT) {
                 break;
             }
@@ -127,14 +133,26 @@ final class SnappyBlockDecoder {
             ip += 1 + (tag & 3);
             if (count <= 8 && offset >= 8) {
                 out.setLongLE(op, out.getLongLE(op - offset));
-            } else if (offset < 8) {
-                repeat(out, op, offset, count);
+            } else if (offset >= 8 && offset >= count) {
+                // A disjoint longer copy takes a single transfer. Keep the loop
+                // live for this common path and exit only for expansion.
+                out.getBytes(op - offset, out, op, count);
             } else {
-                copy(out, op, offset, count);
+                // Finish this copy without keeping the inner loop live across the transfer.
+                return finishCopy(out, ip, op, offset, count);
             }
             op += count;
         } while (ip <= end - MIN_INPUT && op - base <= length - MIN_OUTPUT);
         return (long) ip << 32 | op;
+    }
+
+    private static long finishCopy(ByteBuf out, int ip, int op, int offset, int count) {
+        if (offset < 8) {
+            repeat(out, op, offset, count);
+        } else {
+            copy(out, op, offset, count);
+        }
+        return (long) ~ip << 32 | (op + count);
     }
 
     private static void repeat(ByteBuf out, int op, int offset, int count) {
