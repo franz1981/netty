@@ -16,20 +16,16 @@
 package io.netty.handler.codec.compression;
 
 import io.netty.buffer.ByteBuf;
-import io.netty.util.internal.PlatformDependent;
-
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 
 /**
  * Decodes the interior of a contiguous block. Stops at an element boundary so the
  * streaming decoder can handle the tail, partial input and uncommon tag formats.
  */
 final class SnappyBlockDecoder {
-    // One short literal, including its tag, followed by a four-byte tag load.
-    private static final int MIN_INPUT = 1 + 16 + 4;
-    // A short literal followed by the longest possible copy.
-    private static final int MIN_OUTPUT = 16 + 64;
+    // A one-byte tag, up to seven literal bytes, then a four-byte tag load.
+    private static final int MIN_INPUT = 1 + 7 + 4;
+    // A short literal and at least one full word for the following copy.
+    private static final int MIN_OUTPUT = 7 + 8;
 
     // COPY_1 and COPY_2 share one lookup. Bits 0-7 hold the length, bits 8-10 the
     // high offset bits from COPY_1, and bits 16-31 mask the little-endian trailer.
@@ -52,50 +48,23 @@ final class SnappyBlockDecoder {
         int remaining = in.readableBytes();
         // Leave incompressible blocks (typically one large literal) to ByteBuf.writeBytes.
         return remaining >= MIN_INPUT && remaining < length && length >= MIN_OUTPUT &&
-                in != out && !out.isReadOnly() && in.isContiguous() && out.isContiguous() &&
-                in.nioBufferCount() == 1 && out.nioBufferCount() == 1;
+                in != out && !out.isReadOnly() && in.isContiguous() && out.isContiguous();
     }
 
     static int decode(ByteBuf in, ByteBuf out, int length) {
-        // Both views have the same representation. Use cached NIO views for direct
-        // and mixed buffers, and on runtimes without Netty's array view handles.
-        Object src;
-        Object dst;
-        int source;
-        int base;
-        if (PlatformDependent.hasVarHandle() && in.hasArray() && out.hasArray()) {
-            src = in.array();
-            dst = out.array();
-            source = in.arrayOffset() + in.readerIndex();
-            base = out.arrayOffset() + out.writerIndex();
-            // Pooled buffers often occupy distinct regions of the same array.
-            if (src == dst && source < base + length && base < source + in.readableBytes()) {
-                return 0;
-            }
-        } else {
-            ByteBuffer input = in.internalNioBuffer(in.readerIndex(), in.readableBytes());
-            ByteBuffer output = out.internalNioBuffer(out.writerIndex(), length);
-            if (input == output || input.order() != output.order()) {
-                return 0;
-            }
-            src = input;
-            dst = output;
-            source = input.position();
-            base = output.position();
-        }
-
-        int inputEnd = source + in.readableBytes();
-        int outputEnd = base + length;
-        int ip = source;
+        int ip = in.readerIndex();
+        int base = out.writerIndex();
         int op = base;
-        // Fixed-width stores may cover part of the next element. They stay within
-        // the preamble's reserved space. Publish only the bytes actually decoded.
-        while (ip <= inputEnd - MIN_INPUT && op <= outputEnd - MIN_OUTPUT) {
-            int word = readIntLE(src, ip);
+        int end = in.writerIndex();
+        // The extra bytes of a short store are inside the reserved output. Only
+        // advance the local cursor by the actual length and publish it once on exit.
+        while (ip <= end - MIN_INPUT && op - base <= length - MIN_OUTPUT) {
+            long header = in.getLongLE(ip);
+            int word = (int) header;
             int tag = word & 0xff;
             if ((tag & 3) == 0) {
-                int literal = 1 + (tag >> 2);
-                if (literal > 16) {
+                int literal = 1 + (tag >>> 2);
+                if (literal > 7) {
                     int extra = 0;
                     if (literal > 60) {
                         extra = literal - 60;
@@ -104,22 +73,22 @@ final class SnappyBlockDecoder {
                         }
                         literal = 1 + (word >>> 8 & (extra == 1 ? 0xff : 0xffff));
                     }
-                    if (literal > inputEnd - ip - 1 - extra || literal > outputEnd - op) {
+                    int data = ip + 1 + extra;
+                    if (literal > end - data || literal > length - (op - base)) {
                         break;
                     }
-                    ip += 1 + extra;
-                    copyLiteral(src, ip, dst, op, literal);
-                    ip += literal;
+                    copyLiteral(in, data, out, op, literal);
+                    ip = data + literal;
                     op += literal;
                     continue;
                 }
-                copyLong(src, ip + 1, dst, op);
-                copyLong(src, ip + 9, dst, op + 8);
-                ip += 1 + literal;
-                op += literal;
 
-                // Encoders usually follow a literal with a copy. Decode it in this iteration.
-                word = readIntLE(src, ip);
+                out.setLongLE(op, header >>> 8);
+                op += literal;
+                ip += literal + 1;
+                // COPY_1 and COPY_2 need at most three bytes including the tag.
+                // After a literal of up to four bytes they are already in the header.
+                word = literal <= 4 ? (int) (header >>> ((literal + 1) << 3)) : in.getIntLE(ip);
                 tag = word & 0xff;
                 if ((tag & 3) == 0) {
                     continue;
@@ -129,99 +98,63 @@ final class SnappyBlockDecoder {
             int entry = COPY[tag];
             int count = entry & 0xff;
             int offset = (word >>> 8 & entry >>> 16) + (entry & 0x700);
-            // Reject references before this block and handle short periods separately.
-            if ((offset - 8 | op - base - offset) < 0) {
-                if (offset == 0 || offset > op - base) {
-                    break;
-                }
-                repeat(dst, op, offset, count);
+            if (offset == 0 || offset > op - base || count > length - (op - base)) {
+                break;
+            }
+            if (offset < 8) {
+                repeat(out, op, offset, count);
             } else {
-                // Forward, in order. Even overlapping copies are valid one word at a time.
-                int index = op - offset;
-                copyLong(dst, index, dst, op);
-                copyLong(dst, index + 8, dst, op + 8);
-                if (count > 16) {
-                    for (int i = 16; i < 64; i += 8) {
-                        copyLong(dst, index + i, dst, op + i);
-                    }
+                // Forward copies are safe one word at a time for offsets of at least eight.
+                out.setLongLE(op, out.getLongLE(op - offset));
+                if (count > 8) {
+                    copyTail(out, op, offset, count);
                 }
             }
             ip += 1 + (tag & 3);
             op += count;
         }
-        in.skipBytes(ip - source);
-        int written = op - base;
-        out.writerIndex(out.writerIndex() + written);
-        return written;
+        in.readerIndex(ip);
+        out.writerIndex(op);
+        return op - base;
     }
 
-    private static int readIntLE(Object src, int index) {
-        if (src instanceof byte[]) {
-            return ArrayAccess.readIntLE((byte[]) src, index);
-        }
-        ByteBuffer buffer = (ByteBuffer) src;
-        int word = buffer.getInt(index);
-        return buffer.order() == ByteOrder.LITTLE_ENDIAN ? word : Integer.reverseBytes(word);
-    }
-
-    private static void copyLong(Object src, int index, Object dst, int op) {
-        if (src instanceof byte[]) {
-            ArrayAccess.copyLong((byte[]) src, index, (byte[]) dst, op);
-        } else {
-            ((ByteBuffer) dst).putLong(op, ((ByteBuffer) src).getLong(index));
-        }
-    }
-
-    private static void repeat(Object dst, int op, int offset, int count) {
+    private static void repeat(ByteBuf out, int op, int offset, int count) {
         if (offset == 1) {
-            byte value = dst instanceof byte[] ? ((byte[]) dst)[op - 1] : ((ByteBuffer) dst).get(op - 1);
-            long pattern = (value & 0xffL) * 0x0101010101010101L;
-            for (int i = 0; i < count; i += 8) {
-                if (dst instanceof byte[]) {
-                    ArrayAccess.writeLong((byte[]) dst, op + i, pattern);
-                } else {
-                    ((ByteBuffer) dst).putLong(op + i, pattern);
-                }
+            long pattern = out.getUnsignedByte(op - 1) * 0x0101010101010101L;
+            int last = Math.max(0, count - 8);
+            for (int i = 0; i < last; i += 8) {
+                out.setLongLE(op + i, pattern);
             }
-        } else {
-            copyBytes(dst, op - offset, dst, op, count);
+            out.setLongLE(op + last, pattern);
+            return;
         }
-    }
-
-    private static void copyLiteral(Object src, int index, Object dst, int op, int count) {
-        if (src instanceof byte[]) {
-            System.arraycopy(src, index, dst, op, count);
-        } else {
-            int i = 0;
-            for (; i <= count - 8; i += 8) {
-                copyLong(src, index + i, dst, op + i);
-            }
-            copyBytes(src, index + i, dst, op + i, count - i);
-        }
-    }
-
-    private static void copyBytes(Object src, int index, Object dst, int op, int count) {
         for (int i = 0; i < count; i++) {
-            if (src instanceof byte[]) {
-                ((byte[]) dst)[op + i] = ((byte[]) src)[index + i];
-            } else {
-                ((ByteBuffer) dst).put(op + i, ((ByteBuffer) src).get(index + i));
-            }
+            out.setByte(op + i, out.getByte(op + i - offset));
         }
     }
 
-    // Isolate signature-polymorphic calls from runtimes without VarHandle.
-    private static final class ArrayAccess {
-        static int readIntLE(byte[] src, int index) {
-            return (int) PlatformDependent.intLeArrayView().get(src, index);
+    private static void copyLiteral(ByteBuf in, int data, ByteBuf out, int op, int length) {
+        // An extended length can also encode a short literal.
+        if (length < 8) {
+            for (int i = 0; i < length; i++) {
+                out.setByte(op + i, in.getByte(data + i));
+            }
+        } else {
+            int last = length - 8;
+            for (int i = 0; i < last; i += 8) {
+                out.setLongLE(op + i, in.getLongLE(data + i));
+            }
+            out.setLongLE(op + last, in.getLongLE(data + last));
         }
+    }
 
-        static void copyLong(byte[] src, int index, byte[] dst, int op) {
-            writeLong(dst, op, (long) PlatformDependent.longLeArrayView().get(src, index));
+    private static void copyTail(ByteBuf out, int op, int offset, int count) {
+        // End the last word exactly at the copy boundary. It can overlap the
+        // previous store, including when that store supplied some of its input.
+        int last = count - 8;
+        for (int i = 8; i < last; i += 8) {
+            out.setLongLE(op + i, out.getLongLE(op + i - offset));
         }
-
-        static void writeLong(byte[] dst, int op, long value) {
-            PlatformDependent.longLeArrayView().set(dst, op, value);
-        }
+        out.setLongLE(op + last, out.getLongLE(op + last - offset));
     }
 }

@@ -28,6 +28,48 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class SnappyBlockDecoderTest {
     @ParameterizedTest
+    @ValueSource(ints = { 1, 2, 3, 4, 5, 6, 7 })
+    void shortLiteralBeforeCopyOnDirectSlice(int literalLength) {
+        ByteBuf input = Unpooled.directBuffer(512);
+        ByteBuf output = Unpooled.directBuffer(512);
+        try {
+            ByteBuf in = input.slice(11, 500).clear();
+            int size = 300 + 2 * literalLength + 11 + 9 + 64;
+            in.writeByte(0x80 | size & 127).writeByte(size >>> 7);
+            in.writeByte(61 << 2).writeShortLE(299);
+            for (int i = 0; i < 300; i++) {
+                in.writeByte(i);
+            }
+            // Both copy tags reference the initial literal at offset 300. For
+            // lengths above four the full COPY_2 trailer needs another load.
+            in.writeByte((literalLength - 1) << 2).writeZero(literalLength);
+            in.writeByte(1 | 7 << 2 | 1 << 5).writeByte(44);
+            in.writeByte((literalLength - 1) << 2).writeZero(literalLength);
+            in.writeByte(2 | 8 << 2).writeShortLE(300);
+            for (int i = 0; i < 4; i++) {
+                in.writeByte(2 | 15 << 2).writeShortLE(8);
+            }
+            output.setInt(size, 1234);
+            new Snappy().decode(in, output);
+            assertThat(in.readableBytes()).isZero();
+            assertThat(output.writerIndex()).isEqualTo(size);
+            for (int i = 300; i < size - 64; i++) {
+                int pos = i - 300;
+                boolean literal = pos < literalLength ||
+                        pos >= literalLength + 11 && pos < 2 * literalLength + 11;
+                assertThat(output.getUnsignedByte(i)).isEqualTo((short) (literal ? 0 : pos));
+            }
+            for (int i = size - 64; i < size; i++) {
+                assertThat(output.getByte(i)).isEqualTo(output.getByte(i - 8));
+            }
+            assertThat(output.getInt(size)).isEqualTo(1234);
+        } finally {
+            input.release();
+            output.release();
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({ "false, false", "true, true", "false, true", "true, false" })
     void decodeSlices(boolean directInput, boolean directOutput) {
         ByteBuf input = directInput ? Unpooled.directBuffer(4096) : Unpooled.buffer(4096);
