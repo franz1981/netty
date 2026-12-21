@@ -132,6 +132,41 @@ class SnappyBlockDecoderTest {
     }
 
     @Test
+    void resumeAtLongLiteralAfterShortLiteralAndCopy() {
+        ByteBuf input = Unpooled.directBuffer(128);
+        ByteBuf out = Unpooled.directBuffer(128);
+        try {
+            ByteBuf in = input.slice(7, 100).clear();
+            in.writeByte(0).writeByte(42).writeByte(1).writeByte(1);
+            int literalStart = in.writerIndex();
+            in.writeByte(60 << 2).writeByte(15).writeZero(16);
+            in.writeByte(2 | 7 << 2).writeShortLE(16);
+            int tail = in.writerIndex();
+            in.writeZero(10);
+            int end = in.writerIndex();
+            out.writeInt(1234);
+
+            // The tag and length are present, but the literal is still incomplete.
+            in.writerIndex(literalStart + 12);
+            assertThat(SnappyBlockDecoder.decode(in, out, 64)).isEqualTo(5);
+            assertThat(in.readerIndex()).isEqualTo(literalStart);
+            assertThat(out.writerIndex()).isEqualTo(9);
+            assertThat(out.getInt(0)).isEqualTo(1234);
+            assertThat(ByteBufUtil.getBytes(out, 4, 5)).containsOnly((byte) 42);
+
+            in.setIndex(0, end);
+            out.writerIndex(4);
+            assertThat(SnappyBlockDecoder.decode(in, out, 64)).isEqualTo(29);
+            assertThat(in.readerIndex()).isEqualTo(tail);
+            assertThat(out.writerIndex()).isEqualTo(33);
+            assertThat(ByteBufUtil.getBytes(out, 9, 24)).containsOnly((byte) 0);
+        } finally {
+            input.release();
+            out.release();
+        }
+    }
+
+    @Test
     void resumeAtEverySplitAfterPreamble() {
         ByteBuf in = Unpooled.buffer();
         ByteBuf out = Unpooled.buffer(512, 512);
