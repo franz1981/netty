@@ -131,11 +131,7 @@ final class SnappyBlockDecoder {
                 break;
             }
             ip += 1 + (tag & 3);
-            if (count <= 8 && offset >= 8) {
-                out.setLongLE(op, out.getLongLE(op - offset));
-            } else if (offset >= 8 && offset >= count) {
-                // A disjoint longer copy takes a single transfer. Keep the loop
-                // live for this common path and exit only for expansion.
+            if (offset >= count) {
                 out.getBytes(op - offset, out, op, count);
             } else {
                 // Finish this copy without keeping the inner loop live across the transfer.

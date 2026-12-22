@@ -231,7 +231,7 @@ public class SnappyFrameDecoder extends ByteToMessageDecoder {
                             int oldWriterIndex = in.writerIndex();
                             in.writerIndex(end);
                             try {
-                                snappy.decode(in, uncompressed, true);
+                                snappy.decode(in, uncompressed);
                             } finally {
                                 // readSlice consumed the entire payload even on partial decode or failure.
                                 in.setIndex(end, oldWriterIndex);
