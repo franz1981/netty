@@ -165,6 +165,12 @@ public class GlobalEventExecutorTest {
     }
 
     @Test
+    @Timeout(value = 5000, unit = TimeUnit.MILLISECONDS)
+    public void testThreadIsDaemon() throws Exception {
+        assertTrue(e.submit(() -> Thread.currentThread().isDaemon()).get());
+    }
+
+    @Test
     public void testTerminationFutureFailureDoesNotFillInStackTrace() {
         // The GlobalEventExecutor.INSTANCE is a singleton that lives for the lifetime of the Classloader that
         // loaded it. It holds on to the failure of its terminationFuture forever, so that failure must not

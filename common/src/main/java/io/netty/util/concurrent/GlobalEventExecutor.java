@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Single-thread singleton {@link EventExecutor}.  It starts the thread automatically and stops it when there is no
  * task pending in the task queue for {@code io.netty.globalEventExecutor.quietPeriodSeconds} second
  * (default is 1 second).  Please note it is not scalable to schedule large number of tasks to this executor;
- * use a dedicated executor.
+ * use a dedicated executor. The thread is a daemon, so pending or running tasks do not keep the JVM alive.
  */
 public final class GlobalEventExecutor extends AbstractScheduledEventExecutor implements OrderedEventExecutor {
     private static final InternalLogger logger = InternalLoggerFactory.getInstance(GlobalEventExecutor.class);
@@ -84,7 +84,7 @@ public final class GlobalEventExecutor extends AbstractScheduledEventExecutor im
 
     private GlobalEventExecutor() {
         this(new DefaultThreadFactory(
-                DefaultThreadFactory.toPoolName(GlobalEventExecutor.class), false, Thread.NORM_PRIORITY, null));
+                DefaultThreadFactory.toPoolName(GlobalEventExecutor.class), true, Thread.NORM_PRIORITY, null));
     }
 
     // visible for testing
