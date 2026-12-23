@@ -16,13 +16,16 @@
 package io.netty.incubator.allocator;
 
 import io.netty.buffer.ByteBuf;
+import io.netty.buffer.UnpooledByteBufAllocator;
 import io.netty.incubator.allocator.PageStoreAllocators.Geometry;
 import io.netty.incubator.allocator.PageStoreAllocators.Memory;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
+import io.netty.util.internal.CleanableDirectBuffer;
 import io.netty.util.internal.PlatformDependent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -30,9 +33,12 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -61,6 +67,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** What {@code usedDirectMemory()} and {@code usedHeapMemory()} report: live memory, reuse, the purge, the close. */
+@Isolated("System.gc() can do nothing while another thread is in a JNI critical section, as when it reads a jar")
 class PageStoreAccountingTest {
     /** Buffers a step of {@link #batches} takes: enough for a heap to get to its maintenance, idle check included. */
     private static final int BATCH = 16384;
@@ -176,6 +183,99 @@ class PageStoreAccountingTest {
         });
         assertEquals(firstRound[0], kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory(),
                 "the releases changed what is used");
+    }
+
+    /** After a purge, the heap arrays that stay reachable are no more than the memory reported as used. */
+    @Test
+    void purgedHeapMemoryIsLeftToTheCollector() {
+        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, Memory.HEAP);
+        int segment = Memory.HEAP.config().segmentSize;
+        List<WeakReference<byte[]>> arrays = writeAndRelease(alloc, 4 * segment);
+        long usedAfterTheReleases = alloc.usedHeapMemory();
+        useUntilQuiet(alloc, ticker, pooledBuffers(alloc, false));
+        long used = alloc.usedHeapMemory();
+        assertTrue(used < usedAfterTheReleases, "the purge gave nothing back");
+        long reachable = reachableBytes(arrays);
+        for (int i = 0; i < 10 && reachable > used; i++) {
+            System.gc();
+            reachable = reachableBytes(arrays);
+        }
+        assertThat(reachable).as("bytes of heap arrays still reachable").isLessThanOrEqualTo(used);
+    }
+
+    private static long reachableBytes(List<WeakReference<byte[]>> arrays) {
+        long bytes = 0;
+        for (WeakReference<byte[]> reference : arrays) {
+            byte[] array = reference.get();
+            if (array != null) {
+                bytes += array.length;
+            }
+        }
+        return bytes;
+    }
+
+    /** Fills {@code bytes} of heap buffers, releases them and returns their backing arrays, weakly held. */
+    private static List<WeakReference<byte[]>> writeAndRelease(AdaptiveByteBufAllocator alloc, int bytes) {
+        byte[] content = new byte[8192];
+        Map<byte[], Boolean> seen = new IdentityHashMap<byte[], Boolean>();
+        List<WeakReference<byte[]>> arrays = new ArrayList<WeakReference<byte[]>>();
+        List<ByteBuf> live = new ArrayList<ByteBuf>();
+        try {
+            for (int written = 0; written < bytes; written += content.length) {
+                ByteBuf buf = alloc.heapBuffer(content.length);
+                live.add(buf);
+                buf.writeBytes(content);
+                if (seen.put(buf.array(), Boolean.TRUE) == null) {
+                    arrays.add(new WeakReference<byte[]>(buf.array()));
+                }
+            }
+        } finally {
+            releaseAll(live);
+        }
+        return arrays;
+    }
+
+    /**
+     * A released direct root cleans its memory once, and holds on to neither it nor its {@code ByteBuffer}.
+     * Uses the internal {@code Roots}: released direct buffers retained memory that needed garbage collection,
+     * causing later allocations to fail.
+     */
+    @Test
+    void aReleasedDirectRootDoesNotKeepItsMemory() {
+        AtomicInteger cleaned = new AtomicInteger();
+        List<ByteBuf> released = new ArrayList<ByteBuf>();
+        WeakReference<ByteBuffer> memory = releaseDirectRoot(released, cleaned);
+        assertEquals(1, cleaned.get());
+        assertTrue(isCollected(memory), "the released root still holds its memory");
+        // this also keeps the released root reachable up to here
+        assertEquals(0, released.get(0).refCnt());
+    }
+
+    private static WeakReference<ByteBuffer> releaseDirectRoot(List<ByteBuf> released, final AtomicInteger cleaned) {
+        final ByteBuffer buffer = ByteBuffer.allocateDirect(64);
+        ByteBuf root = Roots.direct(UnpooledByteBufAllocator.DEFAULT, new CleanableDirectBuffer() {
+            @Override
+            public ByteBuffer buffer() {
+                return buffer;
+            }
+
+            @Override
+            public void clean() {
+                cleaned.incrementAndGet();
+            }
+        }, buffer.capacity());
+        // makes the root create the ByteBuffer it keeps for internal use
+        root.internalNioBuffer(0, root.capacity());
+        root.release();
+        released.add(root);
+        return new WeakReference<ByteBuffer>(buffer);
+    }
+
+    private static boolean isCollected(WeakReference<?> reference) {
+        for (int i = 0; i < 10 && reference.get() != null; i++) {
+            System.gc();
+        }
+        return reference.get() == null;
     }
 
     /** With nothing live, the close gives back everything, and closing again is harmless. */

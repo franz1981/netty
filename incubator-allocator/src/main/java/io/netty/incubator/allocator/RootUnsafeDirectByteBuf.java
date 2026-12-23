@@ -22,7 +22,7 @@ import io.netty.util.internal.CleanableDirectBuffer;
 /** See {@link RootAccess}. */
 final class RootUnsafeDirectByteBuf extends UnpooledUnsafeDirectByteBuf implements RootAccess {
 
-    private final CleanableDirectBuffer memory;
+    private CleanableDirectBuffer memory;
     private final long address;
 
     /**
@@ -148,6 +148,8 @@ final class RootUnsafeDirectByteBuf extends UnpooledUnsafeDirectByteBuf implemen
 
     @Override
     protected void deallocate() {
+        CleanableDirectBuffer memory = this.memory;
+        this.memory = null;
         try {
             super.deallocate();
         } finally {
