@@ -218,7 +218,10 @@ final class AdaptivePoolingAllocator {
     private static AdaptiveByteBuf allocateOwned(Heap heap, int sizeClassIndex, int size, int maxCapacity,
                                                   AdaptiveByteBuf buf) {
         if (sizeClassIndex < SIZE_CLASSES_COUNT) {
-            AdaptiveByteBuf result = heap.allocateSizeClass(sizeClassIndex, size, maxCapacity, buf);
+            SizeClassMagazine mag = heap.magazine(sizeClassIndex);
+            // before the slot, so a throw from the notes, idle release or purge leaves nothing held
+            mag.tick();
+            AdaptiveByteBuf result = heap.allocateSizeClass(mag, size, maxCapacity, buf);
             assert result != null : "owner allocation must always succeed";
             return result;
         }
@@ -339,9 +342,12 @@ final class AdaptivePoolingAllocator {
 
     /** A buffer with a chunk of its own; {@code heap} is as for {@link PageStore#reclaim}. */
     private AdaptiveByteBuf allocateOneShot(int size, int maxCapacity, AdaptiveByteBuf buf, Heap heap) {
-        // the purge runs from the heaps' allocation paths; these buffers pass through none, so they run it too
+        // the purge check runs from the heaps' tick and span paths, which these buffers skip: run it here, except
+        // under a stripe's lock, where the stripe runs it after its unlock
         PageStore store = pageStore;
-        store.purgeIfDue(store.nanoTime());
+        if (heap == null || heap.lock == null) {
+            store.purgeIfDue(store.nanoTime());
+        }
         if (buf == null) {
             buf = newFallbackBuffer();
         }
@@ -586,7 +592,7 @@ final class AdaptivePoolingAllocator {
             assert keptEmptyBytes >= 0;
         }
 
-        private SizeClassMagazine magazine(int sizeClassIndex) {
+        SizeClassMagazine magazine(int sizeClassIndex) {
             SizeClassMagazine[] mags = magazines;
             SizeClassMagazine mag;
             if (mags == null || (mag = mags[sizeClassIndex]) == null) {
@@ -608,10 +614,7 @@ final class AdaptivePoolingAllocator {
         }
 
         /** Owner thread, or under the stripe's lock. */
-        AdaptiveByteBuf allocateSizeClass(int sizeClassIndex, int size, int maxCapacity, AdaptiveByteBuf buf) {
-            SizeClassMagazine mag = magazine(sizeClassIndex);
-            // before the slot, so a throw from the notes, idle release or purge leaves nothing held
-            mag.tick();
+        AdaptiveByteBuf allocateSizeClass(SizeClassMagazine mag, int size, int maxCapacity, AdaptiveByteBuf buf) {
             boolean reallocate = buf != null;
             if (!reallocate) {
                 buf = pool.take();
@@ -660,7 +663,7 @@ final class AdaptivePoolingAllocator {
                 allocator.allocateOneShot(size, maxCapacity, buf, this);
                 return;
             }
-            // before the claim: what the idle release or the purge throws reaches an allocation that holds nothing yet
+            // before the claim: what this throws reaches an allocation that holds nothing yet
             recordAllocationsAndMaintain(size >>> COUNT_SHIFT);
             long location = store.claimSpan(slices, this);
             Segment segment = store.segment(location);
@@ -719,8 +722,9 @@ final class AdaptivePoolingAllocator {
             }
             if (lock != null) {
                 store.requestHeapVisit();
+            } else {
+                store.purgeIfDue(store.nanoTime());
             }
-            store.purgeIfDue(store.nanoTime());
         }
 
         /** Caller holds the stripe lock, or is the owner thread. */
@@ -761,12 +765,37 @@ final class AdaptivePoolingAllocator {
             if (stamp == 0) {
                 return null;
             }
+            // false only after a size-class allocation whose tick did no maintenance
+            boolean purgeDue = true;
             try {
-                return sizeClassIndex < SIZE_CLASSES_COUNT
-                        ? allocateSizeClass(sizeClassIndex, size, maxCapacity, buf)
-                        : allocateLarge(size, maxCapacity, buf, buf != null);
+                if (sizeClassIndex < SIZE_CLASSES_COUNT) {
+                    SizeClassMagazine mag = magazine(sizeClassIndex);
+                    // before the slot, as in allocateOwned
+                    purgeDue = mag.tick();
+                    return allocateSizeClass(mag, size, maxCapacity, buf);
+                }
+                return allocateLarge(size, maxCapacity, buf, buf != null);
             } finally {
                 lock.unlockWrite(stamp);
+                if (purgeDue) {
+                    purgeAfterUnlock();
+                }
+            }
+        }
+
+        /**
+         * No lock held. What the purge check throws is logged, not thrown: the caller may already have its buffer, or
+         * an error of its own.
+         */
+        private void purgeAfterUnlock() {
+            try {
+                store.purgeIfDue(store.nanoTime());
+            } catch (Throwable t) {
+                try {
+                    logger.warn("The purge check of the page store after an allocation failed.", t);
+                } catch (Throwable ignored) {
+                    // the logger itself fails: nothing is left to report to
+                }
             }
         }
 
@@ -1135,16 +1164,18 @@ final class AdaptivePoolingAllocator {
 
         /**
          * Once per allocation, before it. Every {@link #tickThreshold} of them does the heap's maintenance, also for a
-         * class its current chunk always serves.
+         * class its current chunk always serves. Returns whether this one did.
          */
-        void tick() {
+        boolean tick() {
             if (++allocCount >= tickThreshold) {
                 allocCount = 0;
                 ticks++;
                 dormant = false;
                 heap.applyNotes();
                 heap.recordAllocationsAndMaintain(tickThreshold);
+                return true;
             }
+            return false;
         }
 
         /**

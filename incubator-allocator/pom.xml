@@ -31,7 +31,7 @@
   <properties>
     <javaModuleName>io.netty.incubator.allocator</javaModuleName>
     <!-- The classes of the whole-module executions; the focused ones name their own. -->
-    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreEventLoopSuspensionTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrBufferEventTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapOptInTest.java, **/PageStoreLoopCleanupTest.java, **/PageStorePurgeTaskTest.java</pagestore.tests.common>
+    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreEventLoopSuspensionTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrBufferEventTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapOptInTest.java, **/PageStoreLoopCleanupTest.java, **/PageStorePurgeTaskTest.java, **/PageStoreAfterUnlockTest.java</pagestore.tests.common>
     <pagestore.tests.direct>**/PageStoreBigEndianDirectByteBufTest.java, **/PageStoreLittleEndianDirectByteBufTest.java</pagestore.tests.direct>
     <pagestore.tests.heap>**/PageStoreBigEndianHeapByteBufTest.java, **/PageStoreLittleEndianHeapByteBufTest.java</pagestore.tests.heap>
     <!-- Ends a forked JVM that hangs, such as one stuck in a deadlock the tests are there to find. -->

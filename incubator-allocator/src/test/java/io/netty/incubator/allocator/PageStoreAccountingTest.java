@@ -839,8 +839,8 @@ class PageStoreAccountingTest {
     }
 
     /**
-     * An {@link Error} from a purge call reaches the allocation that made the call, a growing buffer's included, and
-     * ends the sweep: the rest waits for one more free.
+     * An {@link Error} from a purge call ends the sweep: the rest waits for one more free. It reaches the allocation
+     * that made the call, a growing buffer's included, unless a stripe made the call after its unlock.
      */
     @ParameterizedTest(name = "growing a buffer {0}")
     @ValueSource(booleans = {false, true})

@@ -38,6 +38,11 @@ final class HookedRegionSource extends MmapRegionSource {
         failNextMap.set(new NativeCallException("mapping failed on purpose"));
     }
 
+    /** Whether the mapping that {@link #failNextMap()} set up to fail has been made, and so has failed. */
+    boolean mapFailed() {
+        return failNextMap.get() == null;
+    }
+
     /** The next mapping of a region fails with {@code error}, once; that is not a hook failure. */
     void failNextMap(Error error) {
         failNextMap.set(error);

@@ -299,7 +299,6 @@ final class PageStore {
                 this.mmap = null;
                 regionSegments = 1;
                 regionAlignment = 0;
-                logger.warn("Cannot map a region of {} bytes: regions are one segment each from now on.", size, e);
                 return -1;
             }
             assert buffer.capacity() == size;
@@ -1002,7 +1001,7 @@ final class PageStore {
      * Any thread, from the allocation paths and the task: runs one batch of a sweep if due, as the only purger (CAS on
      * {@link #purging}; a loser goes on), then schedules the task if work waits and none is queued. Due: the store is
      * open, and a sweep is in progress; or one is owed, was armed {@link PageStoreConfig#idleDelayNanos} ago, and the
-     * last one started {@link PageStoreConfig#purgeCheckNanos} ago.
+     * last one started {@link PageStoreConfig#purgeCheckNanos} ago. The caller holds no lock of a heap or of the store.
      */
     void purgeIfDue(long now) {
         if (PlatformDependent.isJfrEnabled()) {
@@ -1031,7 +1030,10 @@ final class PageStore {
                 return;
             }
             if (PURGE_STATE.compareAndSet(this, state, state | TASK_SCHEDULED)) {
-                purgeTask.schedule();
+                Throwable notScheduled = purgeTask.schedule();
+                if (notScheduled != null) {
+                    logger.warn("Cannot schedule the purge task of the page store.", notScheduled);
+                }
                 return;
             }
         }
@@ -1279,7 +1281,7 @@ final class PageStore {
                 if ((state & CLOSED) != 0) {
                     return;
                 }
-                // TASK_SCHEDULED may be unset: schedule() threw after it had queued this run
+                // TASK_SCHEDULED may be unset: the executor threw after it had queued this run
                 int next = (state & WORK) != 0 || stripesActive || allocator.hasLoopHeaps()
                         ? state | TASK_SCHEDULED : 0;
                 // Work that arrives before a CAS to 0 makes it fail; after it, finds no task and schedules one. A
@@ -1296,7 +1298,7 @@ final class PageStore {
             if (visit) {
                 visitedAt = now;
                 // before the visit: a stripe that sets it from now on is visited again; before schedule(), which sets
-                // it if it throws
+                // it if it fails
                 updatePurgeState(HEAPS_TO_VISIT, 0);
                 // stays so if the visit throws: the stripes it did not reach are visited again
                 stripesActive = true;
@@ -1315,14 +1317,19 @@ final class PageStore {
             }
         }
 
-        /** Whoever set {@link #TASK_SCHEDULED}, or the running task; any lock may be held, and nothing is thrown. */
-        void schedule() {
+        /**
+         * Whoever set {@link #TASK_SCHEDULED}, or the running task. Any lock may be held, so nothing is thrown or
+         * logged: returns what the executor threw, else {@code null}. The next purge check tries again and logs a
+         * failure.
+         */
+        Throwable schedule() {
             try {
                 executor.schedule(this, config.purgeCheckNanos, TimeUnit.NANOSECONDS);
+                return null;
             } catch (Throwable t) {
                 // a loop's heap may be open: the next purge check schedules again
                 updatePurgeState(TASK_SCHEDULED, HEAPS_TO_VISIT);
-                logger.warn("Cannot schedule the purge task of the page store.", t);
+                return t;
             }
         }
     }

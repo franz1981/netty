@@ -35,7 +35,7 @@ after a burst:
 |---|---|---|---|
 | `io.netty.allocator.pagestore.purgeDelay` | 16000 (ms) | Unused memory is freed within about this time, some of it already after a quarter of it. A large burst can take longer. | Lower: more work when the next burst comes. Higher: more memory held between bursts. |
 | `io.netty.allocator.pagestore.purgeWhenIdle` | `false` | `true`: memory is also freed while your application allocates nothing. `false`: only while it allocates. | A background timer, and a cleanup on each event loop that used memory. |
-| `io.netty.allocator.pagestore.mmap` | `false` | `true`: also frees the unused parts of a direct memory block that is still in use. | Ignored without Linux on x86_64 or aarch64, Java 23 or later and `--enable-native-access=ALL-UNNAMED` (on the module path: `=io.netty.incubator.allocator`). |
+| `io.netty.allocator.pagestore.mmap` | `false` | `true`: also frees the unused parts of a direct memory block that is still in use. | Ignored without Linux on x86_64 or aarch64, Java 23 or later and `--enable-native-access=ALL-UNNAMED` (on the module path: `=io.netty.incubator.allocator`). If Linux refuses an `mmap` call, all later memory blocks do without it and nothing is logged; earlier blocks keep it. |
 
 ## Known limits
 
