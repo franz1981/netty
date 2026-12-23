@@ -547,7 +547,7 @@ public class UnpooledHeapByteBuf extends AbstractReferenceCountedByteBuf {
     @Override
     protected void deallocate() {
         freeArray(array);
-        array = EmptyArrays.EMPTY_BYTES;
+        setArray(EmptyArrays.EMPTY_BYTES);
     }
 
     @Override

@@ -19,9 +19,13 @@ import io.netty.util.CharsetUtil;
 import io.netty.util.internal.PlatformDependent;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mockito;
 
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.CharBuffer;
@@ -35,6 +39,7 @@ import java.util.Map.Entry;
 
 import static io.netty.buffer.Unpooled.*;
 import static io.netty.util.internal.EmptyArrays.*;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -45,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Tests channel buffers
  */
+@Isolated("System.gc() can do nothing while another thread is in a JNI critical section, as when it reads a jar")
 public class UnpooledTest {
 
     private static final ByteBuf[] EMPTY_BYTE_BUFS = new ByteBuf[0];
@@ -810,5 +816,29 @@ public class UnpooledTest {
         b.writeLongLE(0x0102030405060708L);
         assertEquals(0x0102030405060708L, b.getLongLE(0));
         assertEquals(0x0807060504030201L, b.getLong(0));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = { false, true })
+    public void testReleasedBufferDoesNotKeepItsMemory(boolean direct) {
+        List<ByteBuf> released = new ArrayList<ByteBuf>();
+        WeakReference<?> memory = releaseWrapped(direct, released);
+        for (int i = 0; i < 10 && memory.get() != null; i++) {
+            System.gc();
+        }
+        assertThat(memory.get()).as("memory of the released buffer").isNull();
+        // this also keeps the released buffer reachable up to here
+        assertEquals(0, released.get(0).refCnt());
+    }
+
+    // A method of its own, so that nothing but the released buffer can still refer to the memory once it returns.
+    private static WeakReference<?> releaseWrapped(boolean direct, List<ByteBuf> released) {
+        ByteBuffer memory = direct ? ByteBuffer.allocateDirect(64) : ByteBuffer.allocate(64);
+        ByteBuf buf = wrappedBuffer(memory);
+        // makes the buffer create the ByteBuffer it keeps for internal use
+        buf.internalNioBuffer(0, buf.capacity());
+        buf.release();
+        released.add(buf);
+        return new WeakReference<Object>(direct ? memory : memory.array());
     }
 }

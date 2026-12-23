@@ -785,6 +785,7 @@ public class UnpooledDirectByteBuf extends AbstractReferenceCountedByteBuf {
         }
 
         this.buffer = null;
+        tmpNioBuf = null;
 
         if (!doNotFree) {
             if (cleanable != null) {
