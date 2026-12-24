@@ -22,8 +22,8 @@ import jdk.jfr.Name;
 @SuppressWarnings("Since15")
 @Name(PageStoreMapEvent.NAME)
 @Label("Page Store Map")
-@Description("A region of the page store was added: one mmap plus the munmap calls trimming it to its alignment,"
-        + " or one allocation of direct or heap memory")
+@Description("A region of the page store was added: one mmap plus the munmap calls trimming it to its alignment"
+        + " and the madvise asking for no huge pages, or one allocation of direct or heap memory")
 final class PageStoreMapEvent extends AbstractPageStoreEvent {
     static final String NAME = "io.netty.pagestore.PageStoreMap";
     private static final PageStoreMapEvent INSTANCE = new PageStoreMapEvent();

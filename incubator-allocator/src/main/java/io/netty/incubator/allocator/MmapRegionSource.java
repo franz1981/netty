@@ -72,8 +72,8 @@ class MmapRegionSource {
 
     /**
      * Maps {@code size + alignment} bytes, then unmaps the head and tail around the first multiple of
-     * {@code alignment}: at most three system calls, no memory touched. The result is a {@link Roots} direct root;
-     * releasing it unmaps the region.
+     * {@code alignment}: no memory touched. The result is a {@link Roots} direct root; releasing it unmaps the
+     * region.
      */
     AbstractByteBuf allocateRegion(int size, int alignment) {
         if (!LinuxMmapLinker.isAvailable()) {
@@ -104,6 +104,9 @@ class MmapRegionSource {
             }
         }
         try {
+            // With huge pages the kernel can fill purged slices again; the store counts them as empty and purges them
+            // only after it has used them again.
+            LinuxMmapLinker.madviseNoHugePage(start, size);
             return Roots.direct(allocator, new Mapping(LinuxMmapLinker.wrap(start, size), start), size);
         } catch (Throwable t) {
             unmapAfter(t, start, size);

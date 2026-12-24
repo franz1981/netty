@@ -102,10 +102,15 @@ final class LinuxMmapLinker {
     }
 
     static void madviseDontNeed(long address, long length) {
-        if (Linked.madvise(address, length) != 0) {
+        if (Linked.madvise(address, length, Linked.MADV_DONTNEED) != 0) {
             throw new NativeCallException("madvise(MADV_DONTNEED) failed for " + length + " bytes at 0x"
                     + Long.toHexString(address));
         }
+    }
+
+    static void madviseNoHugePage(long address, long length) {
+        // Result ignored: a kernel without huge pages rejects the call, and throwing would make the store give up mmap.
+        Linked.madvise(address, length, Linked.MADV_NOHUGEPAGE);
     }
 
     static ByteBuffer wrap(long address, int size) {
@@ -119,6 +124,7 @@ final class LinuxMmapLinker {
         static final int MAP_ANONYMOUS = 0x20;
         static final int MAP_NORESERVE = 0x4000;
         static final int MADV_DONTNEED = 4;
+        static final int MADV_NOHUGEPAGE = 15;
         static final long MAP_FAILED = -1L;
 
         static final MethodHandle MMAP;
@@ -186,9 +192,9 @@ final class LinuxMmapLinker {
             }
         }
 
-        static int madvise(long address, long length) {
+        static int madvise(long address, long length, int advice) {
             try {
-                return (int) MADVISE.invokeExact(address, length, MADV_DONTNEED);
+                return (int) MADVISE.invokeExact(address, length, advice);
             } catch (Throwable t) {
                 throw new Error(t); // Should not happen.
             }

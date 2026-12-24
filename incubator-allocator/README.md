@@ -50,5 +50,8 @@ about 20 seconds after a burst:
   suspension or wake a suspended loop.
 - With `-Dio.netty.maxDirectMemory=0`, nothing limits how much memory `mmap` takes.
 - With `mmap` on Linux before 6.17, freeing memory can briefly block other threads that map or free memory.
+- With `mmap`, this allocator turns off transparent huge pages, a Linux speed feature, for its memory: with them, memory
+  use can grow again by itself after a burst. This matters where `/sys/kernel/mm/transparent_hugepage/enabled` shows
+  `[always]`: buffers can be slower there, most of all in a burst right after memory was freed.
 
 Many design ideas come from [mimalloc](https://www.microsoft.com/en-us/research/publication/mimalloc-free-list-sharding-in-action/).
