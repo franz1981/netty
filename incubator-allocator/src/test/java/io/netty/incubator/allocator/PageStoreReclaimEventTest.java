@@ -34,6 +34,7 @@ import java.util.List;
 
 import static io.netty.incubator.allocator.BufferChecks.releaseAll;
 import static io.netty.incubator.allocator.PageStoreAllocators.allocateOrFail;
+import static io.netty.incubator.allocator.PageStoreAllocators.assumeDirectMemoryCounted;
 import static io.netty.incubator.allocator.PageStoreAllocators.credit;
 import static io.netty.incubator.allocator.PageStoreAllocators.fillLeaving;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -57,7 +58,7 @@ class PageStoreReclaimEventTest {
     @Test
     void aRefusedChargeIsReportedAsAReclaim() throws Exception {
         assumeTrue(PlatformDependent.isJfrEnabled(), "JFR is not available");
-        assertTrue(PlatformDependent.usedDirectMemory() >= 0, "the direct memory counter is off");
+        assumeDirectMemoryCounted();
         long base = PlatformDependent.usedDirectMemory();
         try (JfrEvents jfr = new JfrEvents(dir, false)) {
             final AdaptiveByteBufAllocator alloc = jfr.allocator(closer, ticker, Geometry.DEFAULTS, null);

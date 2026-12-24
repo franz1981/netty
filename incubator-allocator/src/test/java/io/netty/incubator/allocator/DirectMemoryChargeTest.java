@@ -40,6 +40,7 @@ import java.util.stream.Stream;
 import static io.netty.incubator.allocator.BufferChecks.assertDisjoint;
 import static io.netty.incubator.allocator.BufferChecks.releaseAll;
 import static io.netty.incubator.allocator.PageStoreAllocators.allocateOrFail;
+import static io.netty.incubator.allocator.PageStoreAllocators.assumeDirectMemoryCounted;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeThreadLocalHeaps;
 import static io.netty.incubator.allocator.PageStoreAllocators.credit;
 import static io.netty.incubator.allocator.PageStoreAllocators.directRegionsAreMapped;
@@ -65,7 +66,7 @@ final class DirectMemoryChargeTest {
 
     @BeforeEach
     void counted() {
-        assumeTrue(PlatformDependent.usedDirectMemory() >= 0, "the direct memory counter is off");
+        assumeDirectMemoryCounted();
     }
 
     private AdaptiveByteBufAllocator allocator(boolean mapped) {

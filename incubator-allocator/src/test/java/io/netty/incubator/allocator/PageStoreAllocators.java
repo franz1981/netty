@@ -224,6 +224,12 @@ final class PageStoreAllocators {
         assumeTrue(AdaptivePoolingAllocator.THREAD_LOCAL_HEAPS, "no thread-local heaps in this mode");
     }
 
+    /** Skips where Netty counts no direct memory for a buffer: the counter is off, or Netty cannot free the buffer. */
+    static void assumeDirectMemoryCounted() {
+        assumeTrue(PlatformDependent.usedDirectMemory() >= 0 && PlatformDependent.canReliabilyFreeDirectBuffers(),
+                "Netty does not count direct memory here");
+    }
+
     /** Charges the counter with checked increments until {@code room} bytes are left, and returns what it charged. */
     static long fillLeaving(long room) {
         long filler = PlatformDependent.maxDirectMemory() - PlatformDependent.usedDirectMemory() - room;
