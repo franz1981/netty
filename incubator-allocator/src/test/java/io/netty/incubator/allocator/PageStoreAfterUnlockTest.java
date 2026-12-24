@@ -54,6 +54,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 class PageStoreAfterUnlockTest {
     /** Above the size classes: a span, or with segments of three slices a buffer of its own. */
     private static final int LARGE = 256 * 1024;
+    /** Written into a buffer before its release: the next buffer of the same slot reads it. */
+    private static final long MARK = 0x5EEDF00DCAFEBABEL;
 
     @RegisterExtension
     final AllocatorCloser closer = new AllocatorCloser();
@@ -66,15 +68,15 @@ class PageStoreAfterUnlockTest {
     void anAppenderThatAllocatesIsToldOfAFailedPurgeAfterAnAllocation() {
         PageStoreConfig config = config(false);
         AdaptivePoolingAllocator alloc = newMallocAllocator(config);
-        long[] slotFromAppender = new long[1];
+        long[] readByAppender = new long[1];
         Hook hook = new Hook("The purge check of the page store", () -> {
             ByteBuf again = alloc.allocate(1024, 1024);
-            slotFromAppender[0] = again.memoryAddress();
+            readByAppender[0] = again.getLong(0);
             again.release();
         });
         try {
             ByteBuf first = alloc.allocate(1024, 1024);
-            long slot = first.memoryAddress();
+            first.setLong(0, MARK);
             first.release();
             twoIdleSegments(alloc, config);
             failNextFree.set(new Error("purge failed on purpose"));
@@ -82,7 +84,7 @@ class PageStoreAfterUnlockTest {
             alloc.allocate(LARGE, LARGE).release();
             assertThat(hook.ran).as("nothing was reported").isTrue();
             // the same slot: the appender got the stripe of this thread, which a locked stripe does not give it
-            assertThat(slotFromAppender[0]).as("the stripe was locked").isEqualTo(slot);
+            assertThat(readByAppender[0]).as("the stripe was locked").isEqualTo(MARK);
         } finally {
             hook.detach(AdaptivePoolingAllocator.class);
             failNextFree.set(null);
@@ -100,17 +102,17 @@ class PageStoreAfterUnlockTest {
         PageStorePurgeTaskTest.ManualExecutor executor = new PageStorePurgeTaskTest.ManualExecutor(ticker);
         AdaptiveByteBufAllocator alloc = closer.add(new AdaptiveByteBufAllocator(true, true,
                 Geometry.DEFAULTS.direct, Geometry.DEFAULTS.heap, null, ticker, executor));
-        long[] slotFromAppender = new long[1];
+        long[] readByAppender = new long[1];
         Hook hook = new Hook("Cannot schedule the purge task", () -> {
             ByteBuf again = alloc.directBuffer(1024);
-            slotFromAppender[0] = again.memoryAddress();
+            readByAppender[0] = again.getLong(0);
             again.release();
         });
         // held: its chunk, with the free slot taken below, stays the stripe's
         ByteBuf kept = alloc.directBuffer(1024);
         try {
             ByteBuf first = alloc.directBuffer(1024);
-            long slot = first.memoryAddress();
+            first.setLong(0, MARK);
             first.release();
             // no task queued, and nothing that waits for one: the next large buffer schedules it under the lock
             executor.runUntilStopped();
@@ -119,7 +121,7 @@ class PageStoreAfterUnlockTest {
             alloc.directBuffer(LARGE).release();
             assertThat(hook.ran).as("nothing was reported").isTrue();
             // the same slot: the appender got the stripe of this thread, which a locked stripe does not give it
-            assertThat(slotFromAppender[0]).as("the stripe was locked").isEqualTo(slot);
+            assertThat(readByAppender[0]).as("the stripe was locked").isEqualTo(MARK);
             executor.refuses = false;
             alloc.directBuffer(LARGE).release();
             assertThat(executor.isScheduled()).isTrue();

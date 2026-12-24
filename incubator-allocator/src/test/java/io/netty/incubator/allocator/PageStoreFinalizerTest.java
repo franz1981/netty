@@ -18,6 +18,7 @@ package io.netty.incubator.allocator;
 import io.netty.buffer.ByteBuf;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
+import io.netty.util.internal.PlatformDependent;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -52,6 +53,8 @@ class PageStoreFinalizerTest {
         // the allocator's cleanup must not unmap memory a live buffer still uses
         assumeTrue(Boolean.getBoolean("pagestore.test.finalizerExecution"), "not the finalizer execution");
         assumeTrue(Files.exists(Paths.get("/proc/self/maps")), "no /proc/self/maps");
+        assumeTrue(PlatformDependent.hasDirectByteBufferAddress(ByteBuffer.allocateDirect(1)),
+                "the memory is looked up by its address");
         long[] address = new long[1];
         ByteBuffer view = viewOfAnUnreleasedBuffer(address, purgeWhenIdle);
         boolean collected = false;

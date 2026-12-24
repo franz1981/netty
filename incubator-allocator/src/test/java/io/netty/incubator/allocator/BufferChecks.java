@@ -26,7 +26,6 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Content and disjointness checks through the {@link ByteBuf} API alone, every byte a piece at a time. */
 final class BufferChecks {
@@ -97,7 +96,8 @@ final class BufferChecks {
 
     /**
      * Asserts that no two of {@code live} share a byte of the memory they may write: from their address or their
-     * array offset for {@link #slotLength}, a buffer's capacity or the fast growth it has.
+     * array offset for {@link #slotLength}, a buffer's capacity or the fast growth it has. A direct buffer without an
+     * address is not compared.
      */
     static void assertDisjoint(List<? extends ByteBuf> live) {
         Map<Object, List<long[]>> byMemory = new IdentityHashMap<Object, List<long[]>>();
@@ -106,8 +106,7 @@ final class BufferChecks {
             if (buf.hasArray()) {
                 byMemory.computeIfAbsent(buf.array(), k -> new ArrayList<long[]>())
                         .add(new long[] {buf.arrayOffset(), slotLength(buf)});
-            } else {
-                assumeTrue(buf.hasMemoryAddress(), "a direct buffer without an address cannot be checked for overlap");
+            } else if (buf.hasMemoryAddress()) {
                 direct.add(new long[] {buf.memoryAddress(), slotLength(buf)});
             }
         }
