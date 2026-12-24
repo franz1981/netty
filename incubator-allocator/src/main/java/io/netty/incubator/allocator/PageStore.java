@@ -138,9 +138,8 @@ final class PageStore {
     private final MemorySource memory;
     /** {@code null} if mapping is off, unavailable or given up: a region is then one segment from {@link #memory}. */
     private volatile MmapRegionSource mmap;
-    /** The segments of the next region, and its alignment: 1 and 0 once {@link #mmap} failed and was given up. */
+    /** The segments of the next region: 1 once {@link #mmap} failed and was given up. */
     private volatile int regionSegments;
-    private int regionAlignment;
     /** Replaced under {@link #lock} (longer, or a given-back place retaken); read without it by every claim. */
     volatile Region[] regions = NO_REGIONS;
     /**
@@ -251,7 +250,6 @@ final class PageStore {
         maps = new AtomicLongArray(mapCount);
         this.mmap = mmap;
         regionSegments = config.segmentsPerRegion();
-        regionAlignment = config.regionAlignment;
         if (PlatformDependent.isJfrEnabled()) {
             PageStoreJfr.add(this);
         }
@@ -289,7 +287,7 @@ final class PageStore {
             AbstractByteBuf buffer;
             AbstractPageStoreEvent event = PageStoreEvents.beginMap();
             try {
-                buffer = mmap != null ? mmap.allocateRegion(size, regionAlignment) : memory.allocate(size, size);
+                buffer = mmap != null ? mmap.allocateRegion(size) : memory.allocate(size, size);
             } catch (Error | RuntimeException e) {
                 PageStoreEvents.end(event, 0, size, index, e);
                 if (!(e instanceof NativeCallException) || mmap == null) {
@@ -298,7 +296,6 @@ final class PageStore {
                 }
                 this.mmap = null;
                 regionSegments = 1;
-                regionAlignment = 0;
                 return -1;
             }
             assert buffer.capacity() == size;

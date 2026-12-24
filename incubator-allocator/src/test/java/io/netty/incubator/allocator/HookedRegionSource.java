@@ -91,12 +91,12 @@ final class HookedRegionSource extends MmapRegionSource {
     }
 
     @Override
-    AbstractByteBuf allocateRegion(int size, int alignment) {
+    AbstractByteBuf allocateRegion(int size) {
         Throwable failure = failNextMap.getAndSet(null);
         if (failure != null) {
             PlatformDependent.throwException(failure);
         }
-        return super.allocateRegion(size, alignment);
+        return super.allocateRegion(size);
     }
 
     @Override

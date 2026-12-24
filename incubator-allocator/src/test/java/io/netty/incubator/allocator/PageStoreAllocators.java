@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
-import static io.netty.incubator.allocator.PageStoreConfig.REGION_ALIGNMENT_BYTES;
 import static io.netty.incubator.allocator.PageStoreConfig.SEGMENT_REGION_SIZE_BYTES;
 import static io.netty.incubator.allocator.PageStoreConfig.SEGMENT_SIZE_BYTES;
 import static io.netty.incubator.allocator.PageStoreConfig.SLICE_SIZE_BYTES;
@@ -67,9 +66,8 @@ final class PageStoreAllocators {
         final PageStoreConfig heap;
 
         Geometry(int directSegment, int directRegion, int heapSegment) {
-            direct = new PageStoreConfig(directSegment, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, directRegion,
-                    REGION_ALIGNMENT_BYTES);
-            heap = new PageStoreConfig(heapSegment, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0, 0);
+            direct = new PageStoreConfig(directSegment, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, directRegion);
+            heap = new PageStoreConfig(heapSegment, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0);
         }
     }
 
@@ -111,10 +109,9 @@ final class PageStoreAllocators {
         int heapSegment = 3 * SLICE_SIZE_BYTES;
         int directSegment = PageStoreConfig.clampSegmentSize(0);
         PageStoreConfig direct = new PageStoreConfig(directSegment, SLICE_SIZE_BYTES,
-                PageStoreConfig.directDefaults().idleDelayNanos, PageStoreConfig.defaultRegionSize(directSegment),
-                REGION_ALIGNMENT_BYTES);
+                PageStoreConfig.directDefaults().idleDelayNanos, PageStoreConfig.defaultRegionSize(directSegment));
         PageStoreConfig heap = new PageStoreConfig(heapSegment, SLICE_SIZE_BYTES,
-                PageStoreConfig.heapDefaults().idleDelayNanos, 0, 0);
+                PageStoreConfig.heapDefaults().idleDelayNanos, 0);
         return new AdaptiveByteBufAllocator(!PlatformDependent.isExplicitNoPreferDirect(), false, direct, heap,
                 mmapWhereLinked(), Ticker.systemTicker(), null);
     }

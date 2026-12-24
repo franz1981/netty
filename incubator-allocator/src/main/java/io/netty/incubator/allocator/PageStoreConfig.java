@@ -27,12 +27,11 @@ final class PageStoreConfig {
     static final int SLICE_SIZE_BYTES = 64 * 1024;
     /** One bit per slice in a segment's bitmap. */
     private static final int MAX_SEGMENT_SIZE_BYTES = Long.SIZE * SLICE_SIZE_BYTES;
-    /** {@code io.netty.allocator.pagestore.segmentSize}: the segment size, a multiple of the region alignment. */
+    /** {@code io.netty.allocator.pagestore.segmentSize}: the segment size, a multiple of 2 MiB. */
     static final int SEGMENT_SIZE_BYTES = clampSegmentSize(SystemPropertyUtil.getInt(
             "io.netty.allocator.pagestore.segmentSize",
             AdaptivePoolingAllocator.IS_LOW_MEM ? 2 * 1024 * 1024 : MAX_SEGMENT_SIZE_BYTES));
-    /** Direct segment sizes are multiples of it. {@code mmap} regions start at one too, but no code relies on that. */
-    static final int REGION_ALIGNMENT_BYTES = 2 * 1024 * 1024;
+    private static final int SEGMENT_SIZE_UNIT_BYTES = 2 * 1024 * 1024;
     /** {@code io.netty.allocator.pagestore.mmap}: cut direct segments from {@code mmap(2)} regions; default false. */
     static final boolean MMAP = SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.mmap", false);
     /** {@code io.netty.allocator.pagestore.segmentRegionSize}: size of the {@code mmap} regions; 0: {@code malloc}. */
@@ -107,7 +106,7 @@ final class PageStoreConfig {
     }
 
     static int clampSegmentSize(int size) {
-        return (int) clamp(round(size, REGION_ALIGNMENT_BYTES), REGION_ALIGNMENT_BYTES, MAX_SEGMENT_SIZE_BYTES);
+        return (int) clamp(round(size, SEGMENT_SIZE_UNIT_BYTES), SEGMENT_SIZE_UNIT_BYTES, MAX_SEGMENT_SIZE_BYTES);
     }
 
     private static int clampHeapSegmentSize(int size) {
@@ -126,9 +125,8 @@ final class PageStoreConfig {
      * #withMallocRegions}; 0: none mapped.
      */
     final int regionSize;
-    final int regionAlignment;
 
-    PageStoreConfig(int segmentSize, int sliceSize, long idleDelayNanos, int regionSize, int regionAlignment) {
+    PageStoreConfig(int segmentSize, int sliceSize, long idleDelayNanos, int regionSize) {
         if (sliceSize <= 0) {
             throw new IllegalArgumentException("sliceSize: " + sliceSize);
         }
@@ -150,29 +148,20 @@ final class PageStoreConfig {
             throw new IllegalArgumentException("regionSize " + regionSize + " is not 0 nor 1 to " + Long.SIZE
                     + " segments of " + segmentSize);
         }
-        if (regionAlignment < 0 || (regionAlignment & regionAlignment - 1) != 0) {
-            throw new IllegalArgumentException("regionAlignment: " + regionAlignment);
-        }
-        if (regionSize != 0 && regionAlignment != 0 && segmentSize % regionAlignment != 0) {
-            throw new IllegalArgumentException("segments of " + segmentSize + " would not start on "
-                    + regionAlignment + " boundaries of their region");
-        }
         this.regionSize = regionSize;
-        this.regionAlignment = regionAlignment;
     }
 
     /** For a store without {@code mmap}: regions of one segment from the memory source. */
     PageStoreConfig withMallocRegions() {
-        return new PageStoreConfig(segmentSize, sliceSize, idleDelayNanos, segmentSize, 0);
+        return new PageStoreConfig(segmentSize, sliceSize, idleDelayNanos, segmentSize);
     }
 
     static PageStoreConfig heapDefaults() {
-        return new PageStoreConfig(HEAP_SEGMENT_SIZE_BYTES, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0, 0);
+        return new PageStoreConfig(HEAP_SEGMENT_SIZE_BYTES, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0);
     }
 
     static PageStoreConfig directDefaults() {
-        return new PageStoreConfig(SEGMENT_SIZE_BYTES, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, SEGMENT_REGION_SIZE_BYTES,
-                REGION_ALIGNMENT_BYTES);
+        return new PageStoreConfig(SEGMENT_SIZE_BYTES, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, SEGMENT_REGION_SIZE_BYTES);
     }
 
     int segmentsPerRegion() {

@@ -57,7 +57,7 @@ class PageStoreBlockHoundTest {
             || "aarch_64".equals(PlatformDependent.normalizedArch()));
     /** Mapped regions that hold more than a segment. */
     private static final PageStoreConfig CONFIG = new PageStoreConfig(SEGMENT_SIZE, PageStoreConfig.SLICE_SIZE_BYTES,
-            TimeUnit.SECONDS.toNanos(10), 2 * SEGMENT_SIZE, PageStoreConfig.REGION_ALIGNMENT_BYTES);
+            TimeUnit.SECONDS.toNanos(10), 2 * SEGMENT_SIZE);
 
     private final MockTicker ticker = Ticker.newMockTicker();
 
@@ -206,9 +206,9 @@ class PageStoreBlockHoundTest {
         }
 
         @Override
-        AbstractByteBuf allocateRegion(int size, int alignment) {
+        AbstractByteBuf allocateRegion(int size) {
             runOnce(beforeMap);
-            AbstractByteBuf region = super.allocateRegion(size, alignment);
+            AbstractByteBuf region = super.allocateRegion(size);
             mapped.merge(Arrays.asList(Roots.address(region), (long) size), 1, Integer::sum);
             return region;
         }

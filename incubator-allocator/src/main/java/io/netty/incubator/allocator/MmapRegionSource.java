@@ -26,7 +26,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Regions of a direct {@link PageStore}: anonymous {@code mmap(2)}s aligned by trimming, purged in parts with
+ * Regions of a direct {@link PageStore}: one anonymous {@code mmap(2)} each, purged in parts with
  * {@code madvise(MADV_DONTNEED)} (a purged range reads zero). Its instances have no mutable state: any threads map,
  * unmap and purge at once, each the memory it holds. A mapping is not charged to the direct memory counter; the store
  * charges the slices it commits.
@@ -70,57 +70,25 @@ class MmapRegionSource {
         }
     }
 
-    /**
-     * Maps {@code size + alignment} bytes, then unmaps the head and tail around the first multiple of
-     * {@code alignment}: no memory touched. The result is a {@link Roots} direct root; releasing it unmaps the
-     * region.
-     */
-    AbstractByteBuf allocateRegion(int size, int alignment) {
+    /** Maps {@code size} bytes without touching them. Releasing the returned {@link Roots} direct root unmaps them. */
+    AbstractByteBuf allocateRegion(int size) {
         if (!LinuxMmapLinker.isAvailable()) {
             throw new UnsupportedOperationException("mmap(2) regions are not available");
         }
-        if (size <= 0 || alignment < 0 || (alignment & alignment - 1) != 0) {
-            throw new IllegalArgumentException("size: " + size + ", alignment: " + alignment);
-        }
-        long mapped = (long) size + alignment;
-        long address = LinuxMmapLinker.mmap(mapped);
-        long start = alignment == 0 ? address : address + alignment - 1 & -alignment;
-        long head = start - address;
-        long tail = mapped - head - size;
-        if (head > 0) {
-            try {
-                LinuxMmapLinker.munmap(address, head);
-            } catch (NativeCallException e) {
-                unmapAfter(e, address, mapped);
-                throw e;
-            }
-        }
-        if (tail > 0) {
-            try {
-                LinuxMmapLinker.munmap(start + size, tail);
-            } catch (NativeCallException e) {
-                unmapAfter(e, start, size + tail);
-                throw e;
-            }
-        }
+        long address = LinuxMmapLinker.mmap(size);
         try {
             // With huge pages the kernel can fill purged slices again; the store counts them as empty and purges them
             // only after it has used them again.
-            LinuxMmapLinker.madviseNoHugePage(start, size);
-            return Roots.direct(allocator, new Mapping(LinuxMmapLinker.wrap(start, size), start), size);
+            LinuxMmapLinker.madviseNoHugePage(address, size);
+            return Roots.direct(allocator, new Mapping(LinuxMmapLinker.wrap(address, size), address), size);
         } catch (Throwable t) {
-            unmapAfter(t, start, size);
+            try {
+                LinuxMmapLinker.munmap(address, size);
+            } catch (NativeCallException e) {
+                t.addSuppressed(new IllegalStateException(size + " bytes at 0x" + Long.toHexString(address)
+                        + " stay mapped, leaked", e));
+            }
             throw t;
-        }
-    }
-
-    /** After {@code failure}, unmaps what is left of a new mapping, or records in {@code failure} that it leaked. */
-    private static void unmapAfter(Throwable failure, long address, long length) {
-        try {
-            LinuxMmapLinker.munmap(address, length);
-        } catch (NativeCallException e) {
-            failure.addSuppressed(new IllegalStateException(length + " bytes at 0x" + Long.toHexString(address)
-                    + " stay mapped, leaked", e));
         }
     }
 
