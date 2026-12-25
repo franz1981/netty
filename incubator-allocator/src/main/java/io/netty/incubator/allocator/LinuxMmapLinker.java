@@ -38,6 +38,11 @@ import static java.lang.invoke.MethodType.methodType;
 final class LinuxMmapLinker {
     private static final InternalLogger logger;
     private static final Throwable UNAVAILABILITY_CAUSE;
+    /**
+     * Of x86_64, and of aarch64 with 4 KiB pages. With larger pages huge pages are larger: runs can share one, and
+     * purged memory could come back uncounted (not tested).
+     */
+    private static final long HUGE_PAGE_BYTES = 2 << 20;
 
     static {
         Throwable error;
@@ -108,6 +113,20 @@ final class LinuxMmapLinker {
         if (address == Linked.MAP_FAILED) {
             throw new NativeCallException("mmap(2) failed to map " + length + " bytes");
         }
+        return address;
+    }
+
+    /**
+     * {@link #mmap} from a multiple of {@link #HUGE_PAGE_BYTES}: maps that much more and unmaps both ends. Results
+     * ignored: a refused end stays mapped, never touched; logging would run foreign code under the store's lock.
+     */
+    static long mmapAligned(long length) {
+        long mapped = mmap(length + HUGE_PAGE_BYTES);
+        long address = mapped + HUGE_PAGE_BYTES - 1 & -HUGE_PAGE_BYTES;
+        if (address != mapped) {
+            Linked.munmap(mapped, address - mapped);
+        }
+        Linked.munmap(address + length, mapped + HUGE_PAGE_BYTES - address);
         return address;
     }
 

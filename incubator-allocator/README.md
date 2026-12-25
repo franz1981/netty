@@ -53,9 +53,13 @@ fall within about 20 seconds after a burst:
 
 **If you use direct buffers of about 32 MiB or more**
 
-- Their memory goes back to the operating system at every release, so each new one is slow to fill. Releasing one can
-  block that thread, even an event loop, for tens of milliseconds. Reuse such buffers if you can.
-- Other threads that request or free memory at that moment may have to wait too.
+- Their memory goes back to the operating system at every release, so writing to a new one takes longer. Releasing one
+  can block that thread, even an event loop, for milliseconds, or tens of milliseconds for very large ones. Other
+  threads that request or free memory at that moment may have to wait too. If you can, keep such a buffer and use it
+  again instead of releasing it.
+- With `mmap`, the allocator asks Linux for huge pages (larger blocks of memory) for them, which can make writing and
+  releasing them much faster. Linux gives none if `/sys/kernel/mm/transparent_hugepage/enabled` shows `[never]`. The
+  price: a buffer you write only in small, scattered parts can take up its full size in memory.
 
 **If your maximum Java heap is 512 MiB or less** (without `-Xmx`, also in containers with up to 2 GiB of memory)
 
@@ -64,10 +68,15 @@ fall within about 20 seconds after a burst:
 
 **With `mmap`** (Linux, Java 23 or later, started with `--enable-native-access`)
 
-- On Linux before 6.17 (see `uname -r`), threads that request or free memory can briefly wait while the allocator
-  gives memory back (not tested). If you see new latency spikes, try setting `mmap` to `false`.
-- If `/sys/kernel/mm/transparent_hugepage/enabled` shows `[always]`, buffers can be slower, mostly in a burst right
-  after memory was freed (not tested). If speed matters more to you than memory, set `mmap` to `false`.
+- On Linux before 6.17 (see `uname -r`), threads that request, free or first use memory can briefly wait while the
+  allocator gives memory back. If you see new latency spikes, try setting `mmap` to `false` (not tested), unless they
+  come from buffers of about 32 MiB or more.
+- If `/sys/kernel/mm/transparent_hugepage/enabled` shows `[always]`, buffers smaller than about 32 MiB can be slower,
+  mostly in a burst right after memory was freed (not tested). If speed matters more to you than memory, set `mmap` to
+  `false`.
+- The process keeps address space after the memory in it went back, so its virtual size (`VIRT` in `top`) stays high.
+  This is not memory in use. It matters only where virtual memory is limited, for example with `ulimit -v` (not
+  tested).
 
 **Without `mmap`**
 

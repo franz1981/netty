@@ -206,9 +206,9 @@ class PageStoreBlockHoundTest {
         }
 
         @Override
-        AbstractByteBuf allocateRegion(int size) {
+        AbstractByteBuf allocateRegion(int size, boolean huge) {
             runOnce(beforeMap);
-            AbstractByteBuf region = super.allocateRegion(size);
+            AbstractByteBuf region = super.allocateRegion(size, huge);
             mapped.merge(Arrays.asList(Roots.address(region), (long) size), 1, Integer::sum);
             return region;
         }

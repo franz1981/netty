@@ -22,7 +22,7 @@ import jdk.jfr.Name;
 @SuppressWarnings("Since15")
 @Name(PageStoreMapEvent.NAME)
 @Label("Page Store Map")
-@Description("A region of the page store was added: one mmap and the madvise asking for no huge pages,"
+@Description("A region of the page store was added: mapped, with huge pages asked for or refused,"
         + " or one allocation of direct or heap memory")
 final class PageStoreMapEvent extends AbstractPageStoreEvent {
     static final String NAME = "io.netty.pagestore.PageStoreMap";

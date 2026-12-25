@@ -53,8 +53,9 @@ import java.util.concurrent.locks.ReentrantLock;
  * A freed span arms the purge. Once the idle delay passed, allocating threads sweep every segment, one thread at a
  * time and one bounded batch each ({@link #purgeIfDue}); given an executor, {@link PurgeTask} does too, so memory also
  * goes back when nothing allocates. The task also runs while an event loop's heap is open, to have the loop release the
- * chunks of its idle size classes. A released run of {@code PURGE_ON_RELEASE_BYTES} or more is purged at once ({@link
- * Region#releaseSegments}), and so is everything free when the direct memory limit refuses a charge ({@link #reclaim}).
+ * chunks of its idle size classes. Mapped runs of {@link #HUGE_RUN_BYTES} or more share regions that hold nothing
+ * else ({@link Region#huge}); their release purges them at once ({@link Region#releaseSegments}). Everything free is
+ * purged when the direct memory limit refuses a charge ({@link #reclaim}).
  */
 final class PageStore {
     private static final InternalLogger logger = InternalLoggerFactory.getInstance(PageStore.class);
@@ -84,6 +85,7 @@ final class PageStore {
     /** A batch stops before the next segment once it reached one of these: segments, native calls. */
     private static final int BATCH_SEGMENTS = 64;
     private static final int BATCH_CALLS = 16;
+    private static final int HUGE_RUN_BYTES = 32 << 20;
 
     final AdaptivePoolingAllocator allocator;
     final PageStoreConfig config;
@@ -258,10 +260,14 @@ final class PageStore {
         return ticker.nanoTime();
     }
 
+    private boolean isHuge(int segmentCount) {
+        return segmentCount * config.segmentSize >= HUGE_RUN_BYTES;
+    }
+
     /**
      * Under {@link #lock}: adds a region unless one was added since {@code seen} was read (then -1: claim in that
      * one), and claims the caller's span or segments in it before publishing it, else the purger could give it back
-     * first.
+     * first. -1 also when the run no longer fits a region.
      */
     private long addRegion(Region[] seen, boolean threadLocal, int slices, int segmentCount) {
         if (PlatformDependent.isJfrEnabled()) {
@@ -272,7 +278,7 @@ final class PageStore {
             if ((purgeState & CLOSED) != 0) {
                 throw new IllegalStateException("closed");
             }
-            if (regions != seen) {
+            if (regions != seen || segmentCount > regionSegments) {
                 return -1;
             }
             MmapRegionSource mmap = this.mmap;
@@ -282,7 +288,8 @@ final class PageStore {
             AbstractByteBuf buffer;
             AbstractPageStoreEvent event = PageStoreEvents.beginMap();
             try {
-                buffer = mmap != null ? mmap.allocateRegion(size) : memory.allocate(size, size);
+                buffer = mmap != null ? mmap.allocateRegion(size, isHuge(segmentCount))
+                        : memory.allocate(size, size);
             } catch (Error | RuntimeException e) {
                 PageStoreEvents.end(event, 0, size, index, e);
                 if (!(e instanceof NativeCallException) || mmap == null) {
@@ -320,18 +327,16 @@ final class PageStore {
         boolean published = false;
         try {
             // a one-segment region has memory behind all of it, free since now; counted now, a later throw un-counts it
-            region = new Region(this, buffer, mmap, regionSegmentCount, nanoTime(), index);
+            region = new Region(this, buffer, mmap, regionSegmentCount, nanoTime(), index, isHuge(segmentCount));
             region.reportInitialCommit(threadLocal);
             // a given-back place is retaken: nothing claims in a released region
             Region[] grown = index < seen.length ? seen.clone() : Arrays.copyOf(seen, seen.length + 1);
             growMaps(index);
-            int first;
             if (segmentCount != 0) {
-                first = region.claimSegments(segmentCount);
+                region.claimSegments(segmentCount);
             } else {
                 Segment segment = region.segments[0];
                 segment.claimFirstUnpublished(slices);
-                first = 0;
             }
             grown[index] = region;
             regions = grown;
@@ -339,11 +344,7 @@ final class PageStore {
             for (Segment segment : region.segments) {
                 updateMaps(segment, 0, segment.free);
             }
-            if (first < 0) {
-                // nothing claimed in it: the purger may give it back once idle. A claim arms when it is released
-                armPurge(nanoTime());
-            }
-            return first < 0 ? -1 : encodeLocation(index << idShift | first, 0);
+            return encodeLocation(index << idShift, 0);
         } finally {
             if (!published) {
                 if (region != null) {
@@ -597,8 +598,12 @@ final class PageStore {
      * After a CAS of the segment's free slices, and with {@code before} 0 once its region is published: first the free
      * maps, then the committed view. Every change of a bit is seen by the CAS that made it and a set is unconditional,
      * so a bit is never left false for a segment that earns it; a clear re-reads the segment ({@link #unmark}).
+     * Segments of a {@link Region#huge} region have no bits, so no span is claimed there.
      */
     void updateMaps(Segment segment, long before, long after) {
+        if (segment.region.huge) {
+            return;
+        }
         applyBits(segment, mapBits(before), mapBits(after));
         updateView(segment, after);
     }
@@ -788,9 +793,10 @@ final class PageStore {
     }
 
     /**
-     * Any thread, no lock: claims {@code segmentCount} consecutive empty segments of one region, mapping one when none
-     * has them; -1 when a region cannot hold that many. Every slice is committed; give them back with {@link
-     * Region#releaseSegments}. {@code heap} is as for {@link #reclaim}.
+     * Any thread, no lock: claims {@code segmentCount} consecutive empty segments of one region, a {@link Region#huge}
+     * one for {@link #HUGE_RUN_BYTES} or more, mapping one when none has them; -1 when a region cannot hold that many.
+     * Every slice is committed; give them back with {@link Region#releaseSegments}. {@code heap} is as for {@link
+     * #reclaim}.
      */
     long claimSegments(int segmentCount, Heap heap) {
         try {
@@ -805,19 +811,23 @@ final class PageStore {
     }
 
     private long claimSegmentsOnce(int segmentCount) {
+        boolean huge = isHuge(segmentCount);
         for (;;) {
-            if (segmentCount > regionSegments) {
-                // regions are one segment each now, or too small
-                return -1;
-            }
             Region[] regions = this.regions;
             for (int i = 0; i < regions.length; i++) {
                 Region region = regions[i];
+                if (region.huge != huge) {
+                    continue;
+                }
                 int first = region.claimSegments(segmentCount);
                 if (first >= 0) {
                     region.commitSegments(first, segmentCount);
                     return encodeLocation(i << idShift | first, 0);
                 }
+            }
+            if (segmentCount > regionSegments) {
+                // regions are one segment each now, or too small
+                return -1;
             }
             long location = addRegion(regions, false, 0, segmentCount);
             if (location >= 0) {

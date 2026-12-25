@@ -24,13 +24,12 @@ import io.netty.util.internal.PlatformDependent;
  * Segments are claimed and freed by CAS from any thread; {@link #releaseMemory} holds them all.
  */
 final class Region {
-    /** Least run of whole segments ({@link #claimSegments}) purged by its release; shorter ones wait for the delay. */
-    private static final int PURGE_ON_RELEASE_BYTES = 32 << 20;
-
     final PageStore store;
     final AbstractByteBuf buffer;
     private final MmapRegionSource source;
     final boolean mapped;
+    /** Asks for huge pages and holds only runs of {@code PageStore.HUGE_RUN_BYTES} or more. */
+    final boolean huge;
     final int segmentCount;
     final int length;
     final Segment[] segments;
@@ -43,12 +42,13 @@ final class Region {
     volatile boolean released;
 
     Region(PageStore store, AbstractByteBuf buffer, MmapRegionSource source, int segmentCount, long committedAt,
-           int index) {
+           int index, boolean huge) {
         assert segmentCount > 0 && segmentCount <= Long.SIZE;
         this.store = store;
         this.buffer = buffer;
         this.source = source;
         mapped = source != null;
+        this.huge = huge;
         this.segmentCount = segmentCount;
         this.index = index;
         PageStoreConfig config = store.config;
@@ -115,25 +115,24 @@ final class Region {
         } finally {
             if (committed < n) {
                 // commitSpan gave back the one it failed on; those before go back here, those after were not committed
-                long now = store.nanoTime();
-                for (int segmentIndex = 0; segmentIndex < committed; segmentIndex++) {
-                    segments[first + segmentIndex].releaseWhole(now);
-                }
                 unclaimSegments(first + committed + 1, n - committed - 1);
-                store.armPurge(now);
+                store.armPurge(store.nanoTime());
+                if (committed != 0) {
+                    releaseSegments(first, committed);
+                }
             }
         }
     }
 
     /**
-     * Any thread: {@code n} segments from {@code first}, claimed by {@link #claimSegments}, are free again. A run of
-     * {@link #PURGE_ON_RELEASE_BYTES} or more is purged first, on this thread (an event loop's too), while it still
-     * holds the run. If that fails the segments are freed committed, for the purger to take once idle.
+     * Any thread: {@code n} segments from {@code first}, claimed by {@link #claimSegments}, are free again. A run in a
+     * {@link #huge} region is purged first, on this thread (an event loop's too), while it still holds the run. If that
+     * fails the segments are freed committed, for the purger to take once idle.
      */
     void releaseSegments(int first, int n) {
         assert source != null : "a run of segments is of a mapped region";
         try {
-            if (n * store.config.segmentSize >= PURGE_ON_RELEASE_BYTES) {
+            if (huge) {
                 purgeHeld(first, n, segments[first].allFree);
             }
         } finally {

@@ -73,12 +73,12 @@ final class HookedRegionSource extends MmapRegionSource {
     }
 
     @Override
-    AbstractByteBuf map(int size, int maxCapacity, boolean charged) {
+    AbstractByteBuf map(int size, int maxCapacity, boolean charged, boolean hugeRegion) {
         Throwable failure = failNextMap.getAndSet(null);
         if (failure != null) {
             PlatformDependent.throwException(failure);
         }
-        return super.map(size, maxCapacity, charged);
+        return super.map(size, maxCapacity, charged, hugeRegion);
     }
 
     @Override

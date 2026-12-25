@@ -77,15 +77,15 @@ class MmapRegionSource {
         }
     }
 
-    AbstractByteBuf allocateRegion(int size) {
-        return map(size, size, false);
+    AbstractByteBuf allocateRegion(int size, boolean huge) {
+        return map(size, size, false, huge);
     }
 
     /** For one buffer: charged whole to the direct memory counter until it is unmapped, and never purged in parts. */
     AbstractByteBuf allocateOwn(int size, int maxCapacity) {
         PlatformDependent.incrementMemoryCounter(size);
         try {
-            return map(size, maxCapacity, true);
+            return map(size, maxCapacity, true, false);
         } catch (Throwable t) {
             PlatformDependent.decrementMemoryCounter(size);
             throw t;
@@ -96,11 +96,12 @@ class MmapRegionSource {
      * Maps {@code size} bytes without touching them. Releasing the returned {@link Roots} direct root unmaps them and,
      * if {@code charged}, takes them off the direct memory counter; else they are a region.
      */
-    AbstractByteBuf map(int size, int maxCapacity, boolean charged) {
-        long address = LinuxMmapLinker.mmap(size);
+    AbstractByteBuf map(int size, int maxCapacity, boolean charged, boolean hugeRegion) {
+        long address = hugeRegion ? LinuxMmapLinker.mmapAligned(size) : LinuxMmapLinker.mmap(size);
         try {
-            if (charged) {
-                // Never purged in parts, so nothing refills what was given back; filling it whole gets cheaper.
+            if (charged || hugeRegion) {
+                // With 4 KiB pages none refills a purged range: an own mapping is only unmapped, a huge region purges
+                // whole 2 MiB blocks. Filling gets cheaper.
                 LinuxMmapLinker.madviseHugePage(address, size);
             } else {
                 // With huge pages the kernel can fill purged slices again; the store counts them as empty and purges
