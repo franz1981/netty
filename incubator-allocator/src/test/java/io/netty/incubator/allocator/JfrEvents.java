@@ -25,7 +25,6 @@ import jdk.jfr.consumer.RecordingFile;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -70,9 +69,9 @@ final class JfrEvents implements AutoCloseable {
         return alloc;
     }
 
-    /** Runs {@code body} on a new thread, a FastThreadLocalThread or not, joins it, and returns it. */
-    Thread runOnThread(boolean fastThreadLocal, Body body) throws Exception {
-        return TestThreads.runOnThread(fastThreadLocal, body, thread -> threads.add(thread.getId()));
+    /** Runs {@code body} on a new thread, a FastThreadLocalThread or not, as one of the test's, and joins it. */
+    void runOnThread(boolean fastThreadLocal, Body body) throws Exception {
+        threads.add(TestThreads.runOnThread(fastThreadLocal, body).getId());
     }
 
     /** Stops the recording and reads every event of it back. */
@@ -110,37 +109,14 @@ final class JfrEvents implements AutoCloseable {
         }
     }
 
-    /** The events of this name of the test's threads, in the order they were committed. */
+    /** The events of this name that {@link #stop()} kept, in the order they were read. */
     List<RecordedEvent> events(String name) {
-        List<RecordedEvent> found = new ArrayList<RecordedEvent>();
-        for (RecordedEvent event : events) {
-            if (event.getEventType().getName().equals(name) && event.getThread() != null
-                    && threads.contains(event.getThread().getJavaThreadId())) {
-                found.add(event);
-            }
-        }
-        return found;
-    }
-
-    /** The events of this name of the test's threads that one thread committed. */
-    List<RecordedEvent> eventsOf(String name, Thread thread) {
-        List<RecordedEvent> found = new ArrayList<RecordedEvent>();
-        for (RecordedEvent event : events(name)) {
-            if (event.getThread().getJavaThreadId() == thread.getId()) {
-                found.add(event);
-            }
-        }
-        return found;
-    }
-
-    /** The events of this name of every thread: the periodic one is taken by a thread of the JVM's. */
-    List<RecordedEvent> eventsOfAnyThread(String name) {
         List<RecordedEvent> found = new ArrayList<RecordedEvent>();
         for (RecordedEvent event : events) {
             if (event.getEventType().getName().equals(name)) {
                 found.add(event);
             }
         }
-        return Collections.unmodifiableList(found);
+        return found;
     }
 }

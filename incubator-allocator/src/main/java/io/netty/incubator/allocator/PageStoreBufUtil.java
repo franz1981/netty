@@ -28,7 +28,7 @@ import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
-/** The package-private helpers of {@code ByteBufUtil} that the buffers need, copied: streams and word searches. */
+/** The package-private helpers of {@code ByteBufUtil} that the buffers need, adapted: streams and word searches. */
 final class PageStoreBufUtil {
     private static final int MAX_TL_ARRAY_LEN = 1024;
     private static final int WRITE_CHUNK_SIZE = 8192;
@@ -98,10 +98,9 @@ final class PageStoreBufUtil {
             int chunkLen = Math.min(length, WRITE_CHUNK_SIZE);
             buffer.clear().position(position).limit(position + length);
 
-            if (length <= MAX_TL_ARRAY_LEN || !allocator.isDirectBufferPooled()) {
+            if (length <= MAX_TL_ARRAY_LEN) {
                 getBytes(buffer, threadLocalTempArray(chunkLen), 0, chunkLen, out, length);
             } else {
-                // if direct buffers are pooled chances are good that heap buffers are pooled as well.
                 ByteBuf tmpBuf = allocator.heapBuffer(chunkLen);
                 try {
                     byte[] tmp = tmpBuf.array();

@@ -81,10 +81,9 @@ final class PageStore {
     private static final int CLOSED = 16;
     /** The bits that keep the task running. */
     private static final int WORK = MEMORY_WAITING | SWEEPING | HEAPS_TO_VISIT;
-    /** A batch stops before the next segment once it reached one of these: segments, native calls, bytes tried. */
+    /** A batch stops before the next segment once it reached one of these: segments, native calls. */
     private static final int BATCH_SEGMENTS = 64;
     private static final int BATCH_CALLS = 16;
-    private static final long BATCH_BYTES = 64L << 20;
 
     final AdaptivePoolingAllocator allocator;
     final PageStoreConfig config;
@@ -237,14 +236,10 @@ final class PageStore {
         groupMask2 = m2;
         for (int n = 1; n <= perSegment; n++) {
             int own = Arrays.binarySearch(kinds, n);
-            int map = own >= 0 ? own : kinds.length > 1 && n > kinds[1] ? 1 : 0;
+            int map = own >= 0 ? own : n > kinds[1] ? 1 : 0;
             startsOf[n] = map == 0 && own < 0 ? -1L : kindBase[map];
-            firstMap[n] = (byte) (n == perSegment ? holeKinds : Math.min(map, holeKinds));
-            int longer = 0;
-            while (longer < kinds.length && kinds[longer] <= n) {
-                longer++;
-            }
-            longerFrom[n] = (byte) longer;
+            firstMap[n] = (byte) (n == perSegment ? holeKinds : map);
+            longerFrom[n] = (byte) (own >= 0 ? own + 1 : -own - 1);
         }
         idShift = Integer.SIZE - Integer.numberOfLeadingZeros(config.segmentsPerRegion() - 1);
         maps = new AtomicLongArray(mapCount);
@@ -335,23 +330,16 @@ final class PageStore {
                 first = region.claimSegments(segmentCount);
             } else {
                 Segment segment = region.segments[0];
-                first = segment.claimFirstUnpublished(slices) ? 0 : -1;
+                segment.claimFirstUnpublished(slices);
+                first = 0;
             }
             grown[index] = region;
             regions = grown;
             published = true;
             for (Segment segment : region.segments) {
-                int id = segment.id;
-                for (int bits = mapBits(segment.free); bits != 0; bits &= bits - 1) {
-                    mark(Integer.numberOfTrailingZeros(bits), id);
-                }
-                if (committedBase >= 0) {
-                    for (int bits = viewBits(segment.free & segment.committed); bits != 0; bits &= bits - 1) {
-                        mark(committedBase + Integer.numberOfTrailingZeros(bits), id);
-                    }
-                }
+                updateMaps(segment, 0, segment.free);
             }
-            if (first < 0 && !region.mapped) {
+            if (first < 0) {
                 // nothing claimed in it: the purger may give it back once idle. A claim arms when it is released
                 armPurge(nanoTime());
             }
@@ -606,9 +594,9 @@ final class PageStore {
     }
 
     /**
-     * After a CAS of the segment's free slices: first the free maps, then the committed view. Every change of a bit is
-     * seen by the CAS that made it and a set is unconditional, so a bit is never left false for a segment that earns
-     * it; a clear re-reads the segment ({@link #unmark}).
+     * After a CAS of the segment's free slices, and with {@code before} 0 once its region is published: first the free
+     * maps, then the committed view. Every change of a bit is seen by the CAS that made it and a set is unconditional,
+     * so a bit is never left false for a segment that earns it; a clear re-reads the segment ({@link #unmark}).
      */
     void updateMaps(Segment segment, long before, long after) {
         applyBits(segment, mapBits(before), mapBits(after));
@@ -1077,11 +1065,10 @@ final class PageStore {
         Region[] regions = this.regions;
         int visits = 0;
         int calls = 0;
-        long bytes = 0;
         for (int index = nextRegion, from = nextSegment; index < regions.length; index++, from = 0) {
             Region region = regions[index];
             for (int segmentIndex = from; segmentIndex < region.segmentCount; segmentIndex++) {
-                if (visits == BATCH_SEGMENTS || calls >= BATCH_CALLS || bytes >= BATCH_BYTES) {
+                if (visits == BATCH_SEGMENTS || calls >= BATCH_CALLS) {
                     nextRegion = index;
                     nextSegment = segmentIndex;
                     return true;
@@ -1094,7 +1081,6 @@ final class PageStore {
                 long tried = purgeVisit(region, segmentIndex, now, config.idleDelayNanos);
                 // one native call per run of set bits
                 calls += Long.bitCount(tried & ~(tried << 1));
-                bytes += Long.bitCount(tried) * (long) config.sliceSize;
             }
         }
         return false;

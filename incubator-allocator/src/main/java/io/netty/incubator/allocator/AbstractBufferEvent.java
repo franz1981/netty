@@ -15,7 +15,6 @@
  */
 package io.netty.incubator.allocator;
 
-import io.netty.buffer.AbstractByteBufAllocator;
 import jdk.jfr.DataAmount;
 import jdk.jfr.Description;
 import jdk.jfr.MemoryAddress;

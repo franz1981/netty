@@ -72,9 +72,6 @@ class MmapRegionSource {
 
     /** Maps {@code size} bytes without touching them. Releasing the returned {@link Roots} direct root unmaps them. */
     AbstractByteBuf allocateRegion(int size) {
-        if (!LinuxMmapLinker.isAvailable()) {
-            throw new UnsupportedOperationException("mmap(2) regions are not available");
-        }
         long address = LinuxMmapLinker.mmap(size);
         try {
             // With huge pages the kernel can fill purged slices again; the store counts them as empty and purges them

@@ -118,9 +118,12 @@ final class Segment {
         }
     }
 
-    /** Of a region not yet published: claims the first {@code n} slices of its empty segment; publishing marks maps. */
-    boolean claimFirstUnpublished(int n) {
-        return FREE.compareAndSet(this, allFree, allFree & ~bits(0, n));
+    /**
+     * Of a region not yet published, so the CAS cannot fail: claims the first {@code n} slices of its empty segment;
+     * publishing marks maps.
+     */
+    void claimFirstUnpublished(int n) {
+        FREE.compareAndSet(this, allFree, allFree & ~bits(0, n));
     }
 
     /** Any thread: claims the first {@code n} slices if the segment is empty, and tells the store's maps. */
@@ -295,11 +298,6 @@ final class Segment {
         return free == allFree;
     }
 
-    @Override
-    public String toString() {
-        return "Segment[slices: " + slices + ", used: " + (slices - Long.bitCount(free)) + ']';
-    }
-
     /** Chunk of {@link #sharedSpans} and {@link #threadLocalSpans}: any thread's release frees the span at once. */
     final class LargeSpanChunk extends AdaptivePoolingAllocator.Chunk {
         /** Steps of one cache line a span's buffer may start into the span. */
@@ -340,11 +338,6 @@ final class Segment {
         @Override
         boolean isThreadLocal() {
             return threadLocal;
-        }
-
-        @Override
-        public String toString() {
-            return "LargeSpanChunk[" + Segment.this + ']';
         }
     }
 }

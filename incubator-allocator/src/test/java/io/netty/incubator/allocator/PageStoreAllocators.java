@@ -51,23 +51,22 @@ final class PageStoreAllocators {
     static final int POOLED_BUFFER_SIZE =
             AdaptivePoolingAllocator.IS_LOW_MEM ? AdaptivePoolingAllocator.LOW_MEM_MAX_SIZE_CLASS : 100_000;
 
-    /** The segment and region sizes of the direct allocator and the segment size of the heap one. */
+    /** The segment and region sizes of the direct allocator; the heap one has the same segment size in each. */
     enum Geometry {
         /** The sizes the system properties give. */
-        DEFAULTS(SEGMENT_SIZE_BYTES, SEGMENT_REGION_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
+        DEFAULTS(SEGMENT_SIZE_BYTES, SEGMENT_REGION_SIZE_BYTES),
         /** The smallest segment size. */
-        TWO_MIB_SEGMENTS(2 * 1024 * 1024, PageStoreConfig.defaultRegionSize(2 * 1024 * 1024),
-                PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
+        TWO_MIB_SEGMENTS(2 * 1024 * 1024, PageStoreConfig.defaultRegionSize(2 * 1024 * 1024)),
         /** Regions of 2 segments, the fewest the property gives: a second region is soon needed. */
-        SMALL_REGIONS(SEGMENT_SIZE_BYTES, 2 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES),
-        FOUR_SEGMENT_REGIONS(SEGMENT_SIZE_BYTES, 4 * SEGMENT_SIZE_BYTES, PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES);
+        SMALL_REGIONS(SEGMENT_SIZE_BYTES, 2 * SEGMENT_SIZE_BYTES),
+        FOUR_SEGMENT_REGIONS(SEGMENT_SIZE_BYTES, 4 * SEGMENT_SIZE_BYTES);
 
         final PageStoreConfig direct;
         final PageStoreConfig heap;
 
-        Geometry(int directSegment, int directRegion, int heapSegment) {
+        Geometry(int directSegment, int directRegion) {
             direct = new PageStoreConfig(directSegment, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, directRegion);
-            heap = new PageStoreConfig(heapSegment, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0);
+            heap = new PageStoreConfig(PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0);
         }
     }
 
@@ -160,12 +159,12 @@ final class PageStoreAllocators {
 
     /** Steps the clock, running {@code use} on the thread owning the memory, until a day of it gives nothing back. */
     static void useUntilQuiet(AdaptiveByteBufAllocator alloc, MockTicker ticker, Runnable use) {
-        long used = alloc.usedDirectMemory() + alloc.usedHeapMemory();
+        long used = used(alloc);
         long quietNanos = 0;
         for (int steps = 0; steps < 1000; steps++) {
             ticker.advance(STEP_NANOS, TimeUnit.NANOSECONDS);
             use.run();
-            long after = alloc.usedDirectMemory() + alloc.usedHeapMemory();
+            long after = used(alloc);
             if (after < used) {
                 quietNanos = 0;
             } else {
@@ -190,13 +189,28 @@ final class PageStoreAllocators {
         };
     }
 
-    /** {@code count} direct buffers of {@code segment} bytes: a whole segment each. */
-    static List<ByteBuf> wholeSegments(AdaptiveByteBufAllocator alloc, int segment, int count) {
+    /** A buffer of {@code size} bytes: direct or heap, as {@code memory} is. */
+    static ByteBuf allocate(AdaptiveByteBufAllocator alloc, Memory memory, int size) {
+        return memory.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size);
+    }
+
+    /** {@code count} buffers of a whole segment each, for an allocator with the default segment size. */
+    static List<ByteBuf> wholeSegments(AdaptiveByteBufAllocator alloc, Memory memory, int count) {
         List<ByteBuf> buffers = new ArrayList<ByteBuf>();
         for (int i = 0; i < count; i++) {
-            buffers.add(alloc.directBuffer(segment));
+            buffers.add(allocate(alloc, memory, memory.config().segmentSize));
         }
         return buffers;
+    }
+
+    /** The used direct and heap memory together. */
+    static long used(AdaptiveByteBufAllocator alloc) {
+        return alloc.usedDirectMemory() + alloc.usedHeapMemory();
+    }
+
+    /** The used direct or heap memory, as {@code memory} is. */
+    static long used(AdaptiveByteBufAllocator alloc, Memory memory) {
+        return memory.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
     }
 
     /**
@@ -227,9 +241,9 @@ final class PageStoreAllocators {
                 "Netty does not count direct memory here");
     }
 
-    /** Charges the counter with checked increments until {@code room} bytes are left, and returns what it charged. */
-    static long fillLeaving(long room) {
-        long filler = PlatformDependent.maxDirectMemory() - PlatformDependent.usedDirectMemory() - room;
+    /** Charges the counter with checked increments until one byte is left, and returns what it charged. */
+    static long fillAllButOneByte() {
+        long filler = PlatformDependent.maxDirectMemory() - PlatformDependent.usedDirectMemory() - 1;
         assertTrue(filler > 0, "the counter is full already");
         long charged = 0;
         try {

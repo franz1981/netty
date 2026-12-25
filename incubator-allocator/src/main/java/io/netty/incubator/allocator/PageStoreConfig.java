@@ -127,27 +127,13 @@ final class PageStoreConfig {
     final int regionSize;
 
     PageStoreConfig(int segmentSize, int sliceSize, long idleDelayNanos, int regionSize) {
-        if (sliceSize <= 0) {
-            throw new IllegalArgumentException("sliceSize: " + sliceSize);
-        }
-        if (segmentSize <= 0 || segmentSize % sliceSize != 0 || segmentSize / sliceSize > Long.SIZE) {
-            throw new IllegalArgumentException("segmentSize " + segmentSize + " is not 1 to " + Long.SIZE
-                    + " slices of " + sliceSize);
-        }
-        if (idleDelayNanos <= 0) {
-            throw new IllegalArgumentException("idleDelayNanos: " + idleDelayNanos);
-        }
         assert (sliceSize & sliceSize - 1) == 0 : "slices of a power of two";
         this.segmentSize = segmentSize;
         this.sliceSize = sliceSize;
         sliceShift = Integer.numberOfTrailingZeros(sliceSize);
         this.idleDelayNanos = idleDelayNanos;
-        purgeCheckNanos = Math.max(1, idleDelayNanos >>> 2);
-        if (regionSize != 0 && (regionSize < 0 || regionSize % segmentSize != 0
-                || regionSize / segmentSize > Long.SIZE)) {
-            throw new IllegalArgumentException("regionSize " + regionSize + " is not 0 nor 1 to " + Long.SIZE
-                    + " segments of " + segmentSize);
-        }
+        purgeCheckNanos = idleDelayNanos >>> 2;
+        assert regionSize >= 0 && regionSize % segmentSize == 0 && regionSize / segmentSize <= Long.SIZE : regionSize;
         this.regionSize = regionSize;
     }
 

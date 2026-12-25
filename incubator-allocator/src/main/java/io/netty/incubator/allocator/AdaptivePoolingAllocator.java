@@ -23,7 +23,6 @@ import io.netty.util.concurrent.FastThreadLocal;
 import io.netty.util.concurrent.FastThreadLocalThread;
 import io.netty.util.concurrent.Ticker;
 import io.netty.util.internal.MathUtil;
-import io.netty.util.internal.ObjectUtil;
 import io.netty.util.internal.PlatformDependent;
 import io.netty.util.internal.SystemPropertyUtil;
 import io.netty.util.internal.ThreadExecutorMap;
@@ -132,10 +131,9 @@ final class AdaptivePoolingAllocator {
                              EventExecutor purgeExecutor) {
         // heap memory is not coloured
         table = new SizeClassTable(config, direct);
-        checkSizeClassSpansFit(config, table);
         pageStore = new PageStore(this, config, memory, mmap, ticker, purgeExecutor);
         largeSpanLimit = config.segmentSize;
-        this.memory = ObjectUtil.checkNotNull(memory, "memory");
+        this.memory = memory;
         stripes = new Heap[] {new Heap(this, new StampedLock(), null, null)};
 
         threadLocalHeap = THREAD_LOCAL_HEAPS ? new FastThreadLocal<Heap>() {
@@ -171,22 +169,6 @@ final class AdaptivePoolingAllocator {
         } : null;
         if (PlatformDependent.isJfrEnabled()) {
             PageStoreJfr.poll();
-        }
-    }
-
-    private static void checkSizeClassSpansFit(PageStoreConfig config, SizeClassTable table) {
-        int largest = SizeClassTable.SIZES[SIZE_CLASSES_COUNT - 1];
-        if (largest > config.segmentSize) {
-            throw new IllegalArgumentException("segmentSize " + config.segmentSize + " cannot hold a buffer of "
-                    + largest + " (slices of " + config.sliceSize + ')');
-        }
-        for (int i = 0; i < SIZE_CLASSES_COUNT; i++) {
-            int slotsPerChunk = table.slots[i];
-            if (slotsPerChunk > SlotFreeList.MAX_SLOTS) {
-                throw new IllegalArgumentException("chunks of " + SizeClassTable.SIZES[i] + "-byte buffers would hold "
-                        + slotsPerChunk + ", more than " + SlotFreeList.MAX_SLOTS + " (slices of "
-                        + config.sliceSize + ')');
-            }
         }
     }
 
@@ -576,7 +558,7 @@ final class AdaptivePoolingAllocator {
             this.owner = owner;
             segmentSlices = store.config.slicesPerSegment();
             sliceShift = store.config.sliceShift;
-            pool = new BufferPool(owner, MAGAZINE_BUFFER_QUEUE_CAPACITY);
+            pool = new BufferPool(owner);
         }
 
         boolean tryReserveKeptEmpty(long bytes) {
@@ -1066,10 +1048,10 @@ final class AdaptivePoolingAllocator {
         private int top;
         private final Queue<AdaptiveByteBuf> returned;
 
-        BufferPool(Thread owner, int capacity) {
+        BufferPool(Thread owner) {
             this.owner = owner;
-            stack = new AdaptiveByteBuf[capacity];
-            returned = PlatformDependent.newFixedMpscQueue(capacity);
+            stack = new AdaptiveByteBuf[MAGAZINE_BUFFER_QUEUE_CAPACITY];
+            returned = PlatformDependent.newFixedMpscQueue(MAGAZINE_BUFFER_QUEUE_CAPACITY);
         }
 
         AdaptiveByteBuf take() {
@@ -1413,10 +1395,6 @@ final class AdaptivePoolingAllocator {
         /** For the JFR events. */
         final boolean pooled;
 
-        Chunk(AbstractByteBuf delegate, AdaptivePoolingAllocator allocator, boolean pooled) {
-            this(delegate, allocator, pooled, delegate.capacity());
-        }
-
         /** {@code capacity}: the bytes of {@code delegate} handed out; all of them unless it is a span. */
         Chunk(AbstractByteBuf delegate, AdaptivePoolingAllocator allocator, boolean pooled, int capacity) {
             this.delegate = delegate;
@@ -1458,7 +1436,7 @@ final class AdaptivePoolingAllocator {
         /** {@link #take}'s answer when no slot is free; no slot has a negative offset. */
         static final int NO_SLOT = -1;
         /** No chunk has more slots than a {@code short} indexes ({@link #remoteNext}). */
-        static final int MAX_SLOTS = Short.MAX_VALUE + 1;
+        private static final int MAX_SLOTS = Short.MAX_VALUE + 1;
         private static final long REMOTE_EMPTY = remoteWord(0, END);
         private static final AtomicLongFieldUpdater<SlotFreeList> REMOTE_FREE_LIST =
                 AtomicLongFieldUpdater.newUpdater(SlotFreeList.class, "remoteFreeList");
@@ -1781,11 +1759,6 @@ final class AdaptivePoolingAllocator {
                 allocator.memoryReleased(delegateAddress, capacity, delegate.isDirect(), false);
                 delegate.release();
             }
-        }
-
-        @Override
-        public String toString() {
-            return "OneShotChunk[capacity: " + capacity + ']';
         }
     }
 }

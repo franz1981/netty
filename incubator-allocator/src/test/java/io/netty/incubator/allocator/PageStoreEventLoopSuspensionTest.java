@@ -37,7 +37,9 @@ import static io.netty.incubator.allocator.BufferChecks.releaseAll;
 import static io.netty.incubator.allocator.BufferChecks.stamp;
 import static io.netty.incubator.allocator.BufferChecks.verify;
 import static io.netty.incubator.allocator.PageStoreAllocators.IDLE_DELAY_NANOS;
+import static io.netty.incubator.allocator.PageStoreAllocators.allocate;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeThreadLocalHeaps;
+import static io.netty.incubator.allocator.PageStoreAllocators.used;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -185,13 +187,5 @@ class PageStoreEventLoopSuspensionTest {
         Geometry geometry = memory.mapped ? Geometry.FOUR_SEGMENT_REGIONS : Geometry.DEFAULTS;
         return closer.add(new AdaptiveByteBufAllocator(true, false, geometry.direct, geometry.heap,
                 memory.mapped ? PageStoreAllocators.mmapWhereLinked() : null, ticker, executor));
-    }
-
-    private static ByteBuf allocate(AdaptiveByteBufAllocator alloc, Memory memory, int size) {
-        return memory.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size);
-    }
-
-    private static long used(AdaptiveByteBufAllocator alloc) {
-        return alloc.usedDirectMemory() + alloc.usedHeapMemory();
     }
 }

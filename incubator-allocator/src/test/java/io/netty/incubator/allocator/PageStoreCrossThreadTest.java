@@ -39,11 +39,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
 import static io.netty.incubator.allocator.BufferChecks.assertDisjoint;
+import static io.netty.incubator.allocator.PageStoreAllocators.allocate;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumePooled;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeThreadLocalHeaps;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
 import static io.netty.incubator.allocator.PageStoreAllocators.pooled;
 import static io.netty.incubator.allocator.PageStoreAllocators.useUntilQuiet;
+import static io.netty.incubator.allocator.PageStoreAllocators.used;
 import static io.netty.incubator.allocator.TestThreads.runOnThread;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -148,21 +150,20 @@ class PageStoreCrossThreadTest {
         runOnThread(c.threadLocal, () -> {
             Live live = new Live();
             for (int i = 0; i < count; i++) {
-                live.add(c.memory.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size));
+                live.add(allocate(alloc, c.memory, size));
             }
             live.verifyAll();
-            long used = c.memory.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+            long used = used(alloc, c.memory);
             List<Integer> everyOther = new ArrayList<Integer>();
             for (int i = 0; i < count; i += 2) {
                 everyOther.add(i);
             }
             runOnThread(false, () -> live.release(everyOther));
             for (int i = 0; i < everyOther.size(); i++) {
-                live.add(c.memory.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size));
+                live.add(allocate(alloc, c.memory, size));
             }
             live.verifyAll();
-            assertEquals(used, c.memory.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory(),
-                    "the second allocation took memory");
+            assertEquals(used, used(alloc, c.memory), "the second allocation took memory");
             live.releaseAll();
         });
     }
@@ -181,10 +182,10 @@ class PageStoreCrossThreadTest {
             long[] used = new long[2];
             runOnThread(true, () -> {
                 for (int i = 0; i < count; i++) {
-                    live.add(c.memory.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size));
+                    live.add(allocate(alloc, c.memory, size));
                 }
                 live.verifyAll();
-                used[0] = c.memory.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+                used[0] = used(alloc, c.memory);
                 if (afterRemoveAll) {
                     FastThreadLocal.removeAll();
                     live.releaseAll();
@@ -193,21 +194,19 @@ class PageStoreCrossThreadTest {
             live.verifyAll();
             runOnThread(false, live::releaseAll);
             int above = c.memory.config().segmentSize + 1;
-            runOnThread(false, () -> useUntilQuiet(alloc, ticker,
-                    () -> (c.memory.direct ? alloc.directBuffer(above) : alloc.heapBuffer(above)).release()));
+            runOnThread(false, () -> useUntilQuiet(alloc, ticker, () -> allocate(alloc, c.memory, above).release()));
             runOnThread(true, () -> {
                 Live second = new Live();
                 for (int i = 0; i < count; i++) {
-                    second.add(c.memory.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size));
+                    second.add(allocate(alloc, c.memory, size));
                 }
                 second.verifyAll();
-                used[1] = c.memory.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+                used[1] = used(alloc, c.memory);
                 second.releaseAll();
             });
             assertEquals(used[0], used[1], "the next heap's round took memory the first one's did not");
             alloc.close();
-            assertEquals(0, c.memory.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory(),
-                    "the close returns everything");
+            assertEquals(0, used(alloc, c.memory), "the close returns everything");
         }
     }
 

@@ -120,7 +120,7 @@ class PageStoreJfrLazyTest {
             assertTrue(seen, "the recording received the allocation");
             assertEquals(1, jfr.events(FreeBufferEvent.NAME).size());
             // The region was mapped before the recording: the periodic event reports it all the same.
-            assertFalse(jfr.eventsOfAnyThread(PageStoreStateEvent.NAME).isEmpty(), "no state event");
+            assertFalse(jfr.events(PageStoreStateEvent.NAME).isEmpty(), "no state event");
         } finally {
             if (large != null) {
                 large.release();
@@ -138,7 +138,7 @@ class PageStoreJfrLazyTest {
         // so no state event is taken at its end.
         try (JfrEvents jfr = new JfrEvents(dir, true)) {
             jfr.stop();
-            assertTrue(jfr.eventsOfAnyThread(PageStoreStateEvent.NAME).isEmpty(),
+            assertTrue(jfr.events(PageStoreStateEvent.NAME).isEmpty(),
                     "the state event of a recording that started on a quiet allocator");
         }
 
@@ -147,7 +147,7 @@ class PageStoreJfrLazyTest {
             ByteBuf span = alloc.directBuffer(200_000);
             span.release();
             jfr.stop();
-            assertFalse(jfr.eventsOfAnyThread(PageStoreStateEvent.NAME).isEmpty(), "no state event");
+            assertFalse(jfr.events(PageStoreStateEvent.NAME).isEmpty(), "no state event");
         }
     }
 }

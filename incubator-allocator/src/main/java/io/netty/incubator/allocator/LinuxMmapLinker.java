@@ -37,7 +37,6 @@ import static java.lang.invoke.MethodType.methodType;
  */
 final class LinuxMmapLinker {
     private static final InternalLogger logger;
-    private static final boolean SUPPORTED;
     private static final Throwable UNAVAILABILITY_CAUSE;
 
     static {
@@ -62,7 +61,6 @@ final class LinuxMmapLinker {
                 }
             }
         }
-        SUPPORTED = error == null;
         UNAVAILABILITY_CAUSE = error;
         if (logger != null) {
             if (error == null) {
@@ -78,7 +76,7 @@ final class LinuxMmapLinker {
     }
 
     static boolean isAvailable() {
-        return SUPPORTED;
+        return UNAVAILABILITY_CAUSE == null;
     }
 
     /** {@code null} when {@link #isAvailable()}. */
@@ -160,9 +158,6 @@ final class LinuxMmapLinker {
                 madvise = linker.downcallHandle(symbols.findOrThrow("madvise"), FunctionDescriptor.of(
                         ValueLayout.JAVA_INT, ValueLayout.JAVA_LONG, ValueLayout.JAVA_LONG, ValueLayout.JAVA_INT));
             } catch (Throwable t) {
-                mmap = null;
-                munmap = null;
-                madvise = null;
                 error = t;
             }
             MMAP = mmap;

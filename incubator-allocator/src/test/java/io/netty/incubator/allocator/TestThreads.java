@@ -19,7 +19,6 @@ import io.netty.util.concurrent.FastThreadLocalThread;
 import io.netty.util.internal.PlatformDependent;
 
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.Consumer;
 
 /** Threads the tests start for one body of work and join at once, so that their phases follow one another. */
 final class TestThreads {
@@ -72,25 +71,15 @@ final class TestThreads {
 
     /** Runs {@code body} on a new thread, with a heap of its own if {@code fastThreadLocal}, joins it, returns it. */
     static Thread runOnThread(boolean fastThreadLocal, Body body) throws Exception {
-        return runOnThread(fastThreadLocal, body, null);
-    }
-
-    /** As above; {@code beforeStart} sees the thread before it starts. */
-    static Thread runOnThread(boolean fastThreadLocal, final Body body, Consumer<Thread> beforeStart)
-            throws Exception {
-        return start(fastThreadLocal, body, beforeStart).join();
-    }
-
-    /** Starts {@code body} on a new thread and returns at once; see {@link Started#join()}. */
-    static Started start(boolean fastThreadLocal, Body body) {
-        return start(fastThreadLocal, body, null);
+        return start(fastThreadLocal, body).join();
     }
 
     /**
-     * As above; {@code beforeStart} sees the thread before it starts. What the body throws, and what the thread throws
-     * after the body (the close of its heap, which happens as it ends), is kept, the first of them, for the join.
+     * Starts {@code body} on a new thread and returns at once; see {@link Started#join()}. What the body throws, and
+     * what the thread throws after the body (the close of its heap, which happens as it ends), is kept, the first of
+     * them, for the join.
      */
-    static Started start(boolean fastThreadLocal, final Body body, Consumer<Thread> beforeStart) {
+    static Started start(boolean fastThreadLocal, final Body body) {
         final AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
         Runnable task = new Runnable() {
             @Override
@@ -109,9 +98,6 @@ final class TestThreads {
                 failure.compareAndSet(null, e);
             }
         });
-        if (beforeStart != null) {
-            beforeStart.accept(thread);
-        }
         thread.start();
         return new Started(thread, failure);
     }

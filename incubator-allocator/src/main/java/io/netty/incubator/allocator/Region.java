@@ -211,9 +211,4 @@ final class Region {
             PageStoreEvents.end(event, address, length, index, failure);
         }
     }
-
-    @Override
-    public String toString() {
-        return "Region[" + index + ", segments: " + segmentCount + (released ? ", released]" : "]");
-    }
 }

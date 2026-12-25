@@ -133,20 +133,6 @@ final class RootUnsafeDirectByteBuf extends UnpooledUnsafeDirectByteBuf implemen
     }
 
     @Override
-    public boolean hasMemoryAddress() {
-        return address != 0;
-    }
-
-    @Override
-    public long memoryAddress() {
-        ensureAccessible();
-        if (address == 0) {
-            throw new UnsupportedOperationException();
-        }
-        return address;
-    }
-
-    @Override
     protected void deallocate() {
         CleanableDirectBuffer memory = this.memory;
         this.memory = null;

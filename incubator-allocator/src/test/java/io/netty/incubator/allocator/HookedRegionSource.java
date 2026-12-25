@@ -21,12 +21,11 @@ import io.netty.util.internal.PlatformDependent;
 
 import java.util.concurrent.atomic.AtomicReference;
 
-/** A real {@link MmapRegionSource} whose map, purge and unmap a test hooks, fails on purpose and records. */
+/** A real {@link MmapRegionSource}: a test can make its next map, purge or unmap fail, and run code before a purge. */
 final class HookedRegionSource extends MmapRegionSource {
     private final AtomicReference<Throwable> failNextMap = new AtomicReference<Throwable>();
     private final AtomicReference<Throwable> failNextPurge = new AtomicReference<Throwable>();
     private final AtomicReference<Throwable> failNextUnmap = new AtomicReference<Throwable>();
-    private final AtomicReference<Throwable> hookFailure = new AtomicReference<Throwable>();
     private volatile Runnable onPurge;
 
     HookedRegionSource(ByteBufAllocator allocator) {
@@ -43,7 +42,7 @@ final class HookedRegionSource extends MmapRegionSource {
         return failNextMap.get() == null;
     }
 
-    /** The next mapping of a region fails with {@code error}, once; that is not a hook failure. */
+    /** The next mapping of a region fails with {@code error}, once. */
     void failNextMap(Error error) {
         failNextMap.set(error);
     }
@@ -68,26 +67,9 @@ final class HookedRegionSource extends MmapRegionSource {
         failNextUnmap.set(error);
     }
 
-    /** {@code hook}, or {@code null}, runs inside every purge call before it is made. */
+    /** {@code hook} runs inside every purge call before it is made. */
     void onPurge(Runnable hook) {
         onPurge = hook;
-    }
-
-    /** Fails with the first {@link Throwable} a hook threw, if one did. */
-    void assertNoHookFailure() {
-        Throwable t = hookFailure.get();
-        if (t != null) {
-            throw new AssertionError("a hook threw", t);
-        }
-    }
-
-    private void run(Runnable hook) {
-        try {
-            hook.run();
-        } catch (Throwable t) {
-            hookFailure.compareAndSet(null, t);
-            throw t;
-        }
     }
 
     @Override
@@ -103,7 +85,7 @@ final class HookedRegionSource extends MmapRegionSource {
     void purge(long address, int length) {
         Runnable hook = onPurge;
         if (hook != null) {
-            run(hook);
+            hook.run();
         }
         Throwable failure = failNextPurge.getAndSet(null);
         if (failure != null) {

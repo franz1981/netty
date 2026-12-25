@@ -133,9 +133,6 @@ final class PageStoreJfr {
         }
         try {
             if (state == NEW) {
-                if (!FlightRecorder.isInitialized()) {
-                    return;
-                }
                 // all loaded by this thread before the first is registered, so no other thread defines one under
                 // JFR's metadata lock
                 Class<?>[] classes = {

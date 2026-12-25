@@ -27,19 +27,19 @@ import java.util.List;
  * which would free them at any time, under another test. Each is closed even when an earlier one fails to.
  */
 final class AllocatorCloser implements AfterEachCallback {
-    private final List<Runnable> closes = new ArrayList<Runnable>();
+    private final List<AdaptiveByteBufAllocator> allocators = new ArrayList<AdaptiveByteBufAllocator>();
 
     synchronized AdaptiveByteBufAllocator add(AdaptiveByteBufAllocator allocator) {
-        closes.add(allocator::close);
+        allocators.add(allocator);
         return allocator;
     }
 
     @Override
     public synchronized void afterEach(ExtensionContext context) {
         Throwable failure = null;
-        for (Runnable close : closes) {
+        for (AdaptiveByteBufAllocator allocator : allocators) {
             try {
-                close.run();
+                allocator.close();
             } catch (Throwable t) {
                 if (failure == null) {
                     failure = t;
@@ -48,7 +48,7 @@ final class AllocatorCloser implements AfterEachCallback {
                 }
             }
         }
-        closes.clear();
+        allocators.clear();
         if (failure != null) {
             PlatformDependent.throwException(failure);
         }

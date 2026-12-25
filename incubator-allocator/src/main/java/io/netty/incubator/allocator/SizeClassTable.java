@@ -26,7 +26,7 @@ final class SizeClassTable {
     private static final int MIN_CHUNK_SLOTS = 4;
     /** At most this fraction of a chunk, as a right shift, stays unused at its end: an eighth. */
     private static final int MAX_CHUNK_WASTE_SHIFT = 3;
-    /** An exact fit of more than one but fewer slots than this takes a longer chunk: {@link #slicesPerChunk}. */
+    /** An exact fit of fewer slots than this may take a longer chunk: {@link #slicesPerChunk}. */
     private static final int MIN_EXACT_FIT_SLOTS = 16;
     /** Colours are this many bytes apart, as a shift: one cache line. */
     private static final int COLOUR_SHIFT = 6;
@@ -143,31 +143,30 @@ final class SizeClassTable {
         return count;
     }
 
-    /** Shortest length with {@link #MIN_CHUNK_SLOTS} slots and at most an eighth unused, else the longest. */
+    /** Index of the shortest length with {@link #MIN_CHUNK_SLOTS} slots and at most an eighth unused, else the last. */
     private static int shortestFit(int sizeClass, int[] lengths, int sliceSize) {
-        for (int length : lengths) {
-            int chunkSize = length * sliceSize;
+        for (int k = 0; k < lengths.length; k++) {
+            int chunkSize = lengths[k] * sliceSize;
             int slots = chunkSize / sizeClass;
             if (slots >= MIN_CHUNK_SLOTS
                     && chunkSize - slots * sizeClass <= chunkSize >>> MAX_CHUNK_WASTE_SHIFT) {
-                return length;
+                return k;
             }
         }
-        return lengths[lengths.length - 1];
+        return lengths.length - 1;
     }
 
     /**
-     * {@link #shortestFit}, or a longer length while the size class fills the chunk (less than 64 bytes left) with more
-     * than one but fewer than {@link #MIN_EXACT_FIT_SLOTS} buffers, never the longest length. Fewer spans are claimed,
+     * The length at {@link #shortestFit}, or a longer length while the size class fills the chunk (less than 64 bytes
+     * left) with fewer than {@link #MIN_EXACT_FIT_SLOTS} buffers, never the longest length. Fewer spans are claimed,
      * and a longer one is held while any of its buffers is out.
      */
     private static int slicesPerChunk(int sizeClass, int[] lengths, int sliceSize) {
-        int length = shortestFit(sizeClass, lengths, sliceSize);
-        int k = Arrays.binarySearch(lengths, length);
+        int k = shortestFit(sizeClass, lengths, sliceSize);
         for (;;) {
             int chunkSize = lengths[k] * sliceSize;
             int slots = chunkSize / sizeClass;
-            if (chunkSize - slots * sizeClass >= 1 << COLOUR_SHIFT || slots <= 1 || slots >= MIN_EXACT_FIT_SLOTS
+            if (chunkSize - slots * sizeClass >= 1 << COLOUR_SHIFT || slots >= MIN_EXACT_FIT_SLOTS
                     || k + 2 >= lengths.length) {
                 return lengths[k];
             }
@@ -202,6 +201,7 @@ final class SizeClassTable {
             int slices = slicesPerChunk(sizeClass, chunkLengths, config.sliceSize);
             int chunkSize = slices * config.sliceSize;
             int classSlots = chunkSize / sizeClass;
+            assert classSlots > 0 : "a segment of " + config.segmentSize + " cannot hold a buffer of " + sizeClass;
             chunkSlices[i] = slices;
             slots[i] = classSlots;
             room[i] = coloured ? chunkSize - classSlots * sizeClass : 0;

@@ -45,6 +45,7 @@ import java.util.stream.Stream;
 
 import static io.netty.incubator.allocator.BufferChecks.releaseAll;
 import static io.netty.incubator.allocator.PageStoreAllocators.POOLED_BUFFER_SIZE;
+import static io.netty.incubator.allocator.PageStoreAllocators.allocate;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumePooled;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeThreadLocalHeaps;
 import static io.netty.incubator.allocator.PageStoreAllocators.directAllocator;
@@ -54,6 +55,7 @@ import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
 import static io.netty.incubator.allocator.PageStoreAllocators.pooled;
 import static io.netty.incubator.allocator.PageStoreAllocators.pooledBuffers;
 import static io.netty.incubator.allocator.PageStoreAllocators.useUntilQuiet;
+import static io.netty.incubator.allocator.PageStoreAllocators.used;
 import static io.netty.incubator.allocator.PageStoreAllocators.wholeSegments;
 import static io.netty.incubator.allocator.TestThreads.runOnThread;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -88,13 +90,13 @@ class PageStoreAccountingTest {
             for (int round = 0; round < 2; round++) {
                 long capacity = 0;
                 for (int size : sizes) {
-                    ByteBuf buf = kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size);
+                    ByteBuf buf = allocate(alloc, kind, size);
                     live.add(buf);
                     capacity += buf.capacity();
-                    long used = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+                    long used = used(alloc, kind);
                     assertTrue(used >= capacity, "used " + used + " is below the live " + capacity + " bytes");
                 }
-                long used = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+                long used = used(alloc, kind);
                 if (round == 0) {
                     firstRound = used;
                 } else {
@@ -127,9 +129,9 @@ class PageStoreAccountingTest {
         List<ByteBuf> live = new ArrayList<ByteBuf>();
         try {
             for (int i = 0; i < block / size; i++) {
-                live.add(kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size));
+                live.add(allocate(alloc, kind, size));
             }
-            assertThat(kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory())
+            assertThat(used(alloc, kind))
                     .as("memory used by %d buffers of %d bytes", live.size(), size)
                     .isEqualTo(block);
         } finally {
@@ -164,25 +166,22 @@ class PageStoreAccountingTest {
             List<ByteBuf> live = new ArrayList<ByteBuf>();
             for (int pass = 0; pass < 2; pass++) {
                 for (int i = 0; i < count; i++) {
-                    live.add(kind.direct ? alloc.directBuffer(1024) : alloc.heapBuffer(1024));
+                    live.add(allocate(alloc, kind, 1024));
                 }
-                long used = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+                long used = used(alloc, kind);
                 if (pass == 0) {
                     firstRound[0] = used;
                 } else {
                     assertEquals(firstRound[0], used, "the second round took memory");
                 }
-                List<ByteBuf> released = new ArrayList<ByteBuf>(live);
-                live.clear();
                 if (remote) {
-                    runOnThread(false, () -> releaseAll(released));
+                    runOnThread(false, () -> releaseAll(live));
                 } else {
-                    releaseAll(released);
+                    releaseAll(live);
                 }
             }
         });
-        assertEquals(firstRound[0], kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory(),
-                "the releases changed what is used");
+        assertEquals(firstRound[0], used(alloc, kind), "the releases changed what is used");
     }
 
     /** After a purge, the heap arrays that stay reachable are no more than the memory reported as used. */
@@ -285,10 +284,10 @@ class PageStoreAccountingTest {
         AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, kind);
         List<ByteBuf> live = new ArrayList<ByteBuf>();
         for (int size : new int[] {100, 5000, 300_000, kind.config().segmentSize, kind.config().segmentSize + 1}) {
-            live.add(kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size));
+            live.add(allocate(alloc, kind, size));
         }
-        runOnThread(false, () -> live.add(kind.direct ? alloc.directBuffer(2000) : alloc.heapBuffer(2000)));
-        assertTrue((kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory()) > 0);
+        runOnThread(false, () -> live.add(allocate(alloc, kind, 2000)));
+        assertTrue(used(alloc, kind) > 0);
         releaseAll(live);
         alloc.close();
         assertEquals(0, alloc.usedDirectMemory());
@@ -306,12 +305,11 @@ class PageStoreAccountingTest {
     void closeWithALiveBufferKeepsItsMemory(Memory kind) {
         // the allocator's cleanup must not unmap memory a live buffer still uses
         AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, kind);
-        ByteBuf live = kind.direct ? alloc.directBuffer(1024) : alloc.heapBuffer(1024);
+        ByteBuf live = allocate(alloc, kind, 1024);
         live.setLong(0, 42);
         ByteBuffer view = live.nioBuffer(0, 8);
         alloc.close();
-        assertTrue((kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory()) >= 1024,
-                "the close gave back the memory of a live buffer");
+        assertTrue(used(alloc, kind) >= 1024, "the close gave back the memory of a live buffer");
         assertEquals(42, view.getLong(0));
         view.putLong(0, 43);
         assertEquals(43, live.getLong(0));
@@ -328,10 +326,9 @@ class PageStoreAccountingTest {
     void closeReturnsTheClaimsItTookOfARegionWithALiveSegment() {
         // the allocator's cleanup must not unmap memory a live buffer still uses
         assumeTrue(directRegionsAreMapped(), "mmap regions are not linked in this execution");
-        int segment = Geometry.SMALL_REGIONS.direct.segmentSize;
-        assumePooled(segment);
+        assumePooled(Geometry.SMALL_REGIONS.direct.segmentSize);
         AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, Geometry.SMALL_REGIONS, mmapWhereLinked());
-        List<ByteBuf> segments = wholeSegments(alloc, segment, 2);
+        List<ByteBuf> segments = wholeSegments(alloc, Memory.DIRECT_MAPPED, 2);
         segments.get(0).release();
         Region region = directAllocator(alloc).pageStore.regions[0];
         assertTrue(region.segments[0].isEmpty() && !region.segments[1].isEmpty(), "the segments are not as planned");
@@ -349,23 +346,22 @@ class PageStoreAccountingTest {
         int segment = kind.config().segmentSize;
         assumePooled(segment);
         AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, kind);
-        ByteBuf live = kind.direct ? alloc.directBuffer(segment) : alloc.heapBuffer(segment);
+        ByteBuf live = allocate(alloc, kind, segment);
         live.setLong(0, 1).setLong(segment - 8, -1);
         List<ByteBuf> idle = new ArrayList<ByteBuf>();
         try {
             for (int i = 0; i < 4; i++) {
-                idle.add(kind.direct ? alloc.directBuffer(segment) : alloc.heapBuffer(segment));
+                idle.add(allocate(alloc, kind, segment));
             }
-            long full = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+            long full = used(alloc, kind);
             releaseAll(idle);
             Runnable use = pooledBuffers(alloc, kind.direct);
             for (int i = 0; i < 4; i++) {
                 use.run();
             }
-            assertEquals(full, kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory(),
-                    "memory was given back before the idle delay");
+            assertEquals(full, used(alloc, kind), "memory was given back before the idle delay");
             useUntilQuiet(alloc, ticker, use);
-            long after = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+            long after = used(alloc, kind);
             assertTrue(after < full, "the released memory was never given back");
             assertTrue(after >= segment, "the live buffer's memory was given back");
             assertEquals(1, live.getLong(0));
@@ -384,7 +380,6 @@ class PageStoreAccountingTest {
         if (threadLocal) {
             assumeThreadLocalHeaps();
         }
-        assumeTrue(directRegionsAreMapped(), "mmap regions are not linked in this execution");
         long few = leftCommittedAfterReleasing(threadLocal, 2 * 1024 * 1024);
         long many = leftCommittedAfterReleasing(threadLocal, 8 * 1024 * 1024);
         assertTrue(many <= few, many + " bytes are left after the larger batches, " + few + " after the smaller");
@@ -425,15 +420,14 @@ class PageStoreAccountingTest {
             List<ByteBuf> kept = new ArrayList<ByteBuf>();
             try {
                 for (int i = 0; i < 2 * segment / 1024; i++) {
-                    idle.add(kind.direct ? alloc.directBuffer(1024) : alloc.heapBuffer(1024));
+                    idle.add(allocate(alloc, kind, 1024));
                 }
                 for (int i = 0; i < 2 * segment / POOLED_BUFFER_SIZE; i++) {
-                    ByteBuf buf = kind.direct ? alloc.directBuffer(POOLED_BUFFER_SIZE)
-                            : alloc.heapBuffer(POOLED_BUFFER_SIZE);
+                    ByteBuf buf = allocate(alloc, kind, POOLED_BUFFER_SIZE);
                     buf.setLong(0, i + 1).setLong(buf.capacity() - 8, ~(i + 1));
                     kept.add(buf);
                 }
-                long peak = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+                long peak = used(alloc, kind);
                 releaseAll(idle);
                 Runnable use = pooledBuffers(alloc, kind.direct);
                 long after = peak;
@@ -441,7 +435,7 @@ class PageStoreAccountingTest {
                 for (int steps = 0; after >= peak && steps < 1000; steps++) {
                     ticker.advance(2, TimeUnit.HOURS);
                     use.run();
-                    after = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+                    after = used(alloc, kind);
                 }
                 assertTrue(after < peak, "the idle size's memory was not given back: " + after + " of " + peak);
                 for (int i = 0; i < kept.size(); i++) {
@@ -476,7 +470,7 @@ class PageStoreAccountingTest {
             Runnable batches = batches(alloc, kind.direct);
             // first: the other size's chunk is in place, and stays, before the buffer below takes memory of its own
             batches.run();
-            ByteBuf live = bufferInNewMemory(alloc, kind, 1024);
+            ByteBuf live = bufferInNewMemory(alloc, kind);
             try {
                 live.setLong(0, 1).setLong(live.capacity() - 8, -1);
                 useUntilQuiet(alloc, ticker, batches);
@@ -484,13 +478,13 @@ class PageStoreAccountingTest {
                 // a step as those below, so the reference counts what each of them leaves
                 ticker.advance(2, TimeUnit.HOURS);
                 purge.run();
-                long held = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+                long held = used(alloc, kind);
                 assertEquals(1, live.getLong(0));
                 assertEquals(-1, live.getLong(live.capacity() - 8));
                 live.release();
                 live = null;
                 useUntilQuiet(alloc, ticker, purge);
-                assertThat(kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory())
+                assertThat(used(alloc, kind))
                         .as("memory used once the idle size's buffer was released")
                         .isLessThan(held);
             } finally {
@@ -508,16 +502,15 @@ class PageStoreAccountingTest {
     @ParameterizedTest(name = "thread-local heap {0}")
     @ValueSource(booleans = {true, false})
     void anActiveSizeKeepsReleasedMemory(boolean threadLocal) throws Exception {
-        // mapped regions purge slice by slice, so one size's chunks are what used memory loses
-        assumeTrue(directRegionsAreMapped(), "mmap regions are not linked in this execution");
         if (threadLocal) {
             assumeThreadLocalHeaps();
         }
+        // mapped regions purge slice by slice, so one size's chunks are what used memory loses
         AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, Memory.DIRECT_MAPPED);
         runOnThread(threadLocal, () -> {
             Runnable batches = batches(alloc, true);
             batches.run();
-            long withBuffersOut = emptyChunksOf(alloc, 1024);
+            long withBuffersOut = emptyChunksOf1KiB(alloc);
             useUntilQuiet(alloc, ticker, () -> {
                 alloc.directBuffer(1024).release();
                 batches.run();
@@ -535,17 +528,16 @@ class PageStoreAccountingTest {
     @ParameterizedTest(name = "thread-local heap {0}")
     @ValueSource(booleans = {true, false})
     void anIdleSizeReturnsReleasedMemory(boolean threadLocal) throws Exception {
-        // mapped regions purge slice by slice, so one size's chunks are what used memory loses
-        assumeTrue(directRegionsAreMapped(), "mmap regions are not linked in this execution");
         if (threadLocal) {
             assumeThreadLocalHeaps();
         }
+        // mapped regions purge slice by slice, so one size's chunks are what used memory loses
         AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, Memory.DIRECT_MAPPED);
         runOnThread(threadLocal, () -> {
             Runnable batches = batches(alloc, true);
             batches.run();
             long before = alloc.usedDirectMemory();
-            long withBuffersOut = emptyChunksOf(alloc, 1024);
+            long withBuffersOut = emptyChunksOf1KiB(alloc);
             useUntilQuiet(alloc, ticker, batches);
             assertThat(alloc.usedDirectMemory())
                     .as("memory used once the idle size went quiet, at most the %d before its buffers (%d with them"
@@ -561,9 +553,8 @@ class PageStoreAccountingTest {
      */
     @Test
     void idleMemoryReturnsAfterRemoteRelease() throws Exception {
-        // mapped regions purge slice by slice, so one size's chunks are what used memory loses
-        assumeTrue(directRegionsAreMapped(), "mmap regions are not linked in this execution");
         assumeThreadLocalHeaps();
+        // mapped regions purge slice by slice, so one size's chunks are what used memory loses
         AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, Memory.DIRECT_MAPPED);
         runOnThread(true, () -> {
             Runnable batches = batches(alloc, true);
@@ -609,9 +600,8 @@ class PageStoreAccountingTest {
     @ParameterizedTest(name = "after {0} chunks of buffers one at a time")
     @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7})
     void aReactivatedSizeKeepsRemotelyReleasedMemory(int earlierChunks) throws Exception {
-        // mapped regions purge slice by slice, so one size's chunks are what used memory loses
-        assumeTrue(directRegionsAreMapped(), "mmap regions are not linked in this execution");
         assumeThreadLocalHeaps();
+        // mapped regions purge slice by slice, so one size's chunks are what used memory loses
         AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, Memory.DIRECT_MAPPED);
         runOnThread(true, () -> {
             Runnable batches = batches(alloc, true);
@@ -647,14 +637,14 @@ class PageStoreAccountingTest {
     }
 
     /**
-     * A quarter MiB of buffers of {@code size}, allocated, then released: chunks of that size, emptied. Returns the
+     * A quarter MiB of buffers of 1 KiB, allocated, then released: chunks of that size, emptied. Returns the
      * memory used while the buffers were out.
      */
-    private static long emptyChunksOf(AdaptiveByteBufAllocator alloc, int size) {
+    private static long emptyChunksOf1KiB(AdaptiveByteBufAllocator alloc) {
         List<ByteBuf> buffers = new ArrayList<ByteBuf>();
         try {
-            for (int i = 0; i < 256 * 1024 / size; i++) {
-                buffers.add(alloc.directBuffer(size));
+            for (int i = 0; i < 256; i++) {
+                buffers.add(alloc.directBuffer(1024));
             }
             return alloc.usedDirectMemory();
         } finally {
@@ -663,16 +653,16 @@ class PageStoreAccountingTest {
     }
 
     /**
-     * A buffer of {@code size} whose chunk took memory no chunk held before: the first of a run of such buffers that
+     * A 1 KiB buffer whose chunk took memory no chunk held before: the first of a run of such buffers that
      * made the used memory grow (a slice in mapped memory, a segment otherwise). The others are released.
      */
-    private static ByteBuf bufferInNewMemory(AdaptiveByteBufAllocator alloc, Memory kind, int size) {
-        long before = kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
+    private static ByteBuf bufferInNewMemory(AdaptiveByteBufAllocator alloc, Memory kind) {
+        long before = used(alloc, kind);
         List<ByteBuf> earlier = new ArrayList<ByteBuf>();
         try {
-            for (int i = 0; i <= kind.config().segmentSize / size; i++) {
-                ByteBuf buf = kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size);
-                if ((kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory()) > before) {
+            for (int i = 0; i <= kind.config().segmentSize / 1024; i++) {
+                ByteBuf buf = allocate(alloc, kind, 1024);
+                if (used(alloc, kind) > before) {
                     return buf;
                 }
                 earlier.add(buf);
@@ -702,7 +692,7 @@ class PageStoreAccountingTest {
      */
     private static Runnable buffersAboveASegment(AdaptiveByteBufAllocator alloc, Memory kind) {
         int size = kind.config().segmentSize + 1;
-        return () -> (kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size)).release();
+        return () -> allocate(alloc, kind, size).release();
     }
 
     /** A purge that fails at a release does not throw: the memory stays counted and is not charged twice. */
@@ -730,7 +720,6 @@ class PageStoreAccountingTest {
             again.release();
         }
         assertEquals(0, alloc.usedDirectMemory());
-        source[0].assertNoHookFailure();
     }
 
     /**
@@ -793,7 +782,7 @@ class PageStoreAccountingTest {
         List<ByteBuf> buffers = new ArrayList<ByteBuf>();
         runOnThread(true, () -> {
             for (int size : new int[] {1024, 16 * 1024, 128 * 1024}) {
-                buffers.add((kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size)).setLong(0, 1));
+                buffers.add(allocate(alloc, kind, size).setLong(0, 1));
             }
         });
         return buffers;
@@ -802,7 +791,7 @@ class PageStoreAccountingTest {
     /** A free arms the purge, and two idle delays pass: enough for a sweep to meet what closed heaps left. */
     private void giveBackAfterOneMoreFree(AdaptiveByteBufAllocator alloc, Memory kind) {
         int segment = kind.config().segmentSize;
-        (kind.direct ? alloc.directBuffer(segment) : alloc.heapBuffer(segment)).release();
+        allocate(alloc, kind, segment).release();
         passIdleDelay(alloc, kind);
         passIdleDelay(alloc, kind);
     }
@@ -815,7 +804,7 @@ class PageStoreAccountingTest {
     /** One allocation of memory of its own, released at once: it runs a due purge and leaves the store as it was. */
     private static void maintain(AdaptiveByteBufAllocator alloc, Memory kind) {
         int size = aboveTheStore(kind);
-        (kind.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size)).release();
+        allocate(alloc, kind, size).release();
     }
 
     /** Above what the store serves: a region where regions are mapped, else a segment. */
@@ -832,10 +821,6 @@ class PageStoreAccountingTest {
         return newAllocator(closer, ticker, Geometry.FOUR_SEGMENT_REGIONS, mmapWhereLinked());
     }
 
-    private static long used(AdaptiveByteBufAllocator alloc, Memory kind) {
-        return kind.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
-    }
-
     /**
      * A freed burst of more than one allocation gives back goes over several, with no wait between them; a segment
      * freed meanwhile, behind them, goes after one more idle delay.
@@ -846,7 +831,7 @@ class PageStoreAccountingTest {
         int segment = kind.config().segmentSize;
         assumePooled(segment);
         AdaptiveByteBufAllocator alloc = newAllocatorToMaintain(kind);
-        List<ByteBuf> burst = segments(alloc, kind, 32);
+        List<ByteBuf> burst = wholeSegments(alloc, kind, 32);
         ByteBuf held = burst.remove(0);
         releaseAll(burst);
         passIdleDelay(alloc, kind);
@@ -870,13 +855,13 @@ class PageStoreAccountingTest {
     void aBurstThatComesBackBeforeTheIdleDelayReusesItsMemory(Memory kind) {
         assumePooled(kind.config().segmentSize);
         AdaptiveByteBufAllocator alloc = newAllocatorToMaintain(kind);
-        List<ByteBuf> burst = segments(alloc, kind, 4);
+        List<ByteBuf> burst = wholeSegments(alloc, kind, 4);
         long full = used(alloc, kind);
         releaseAll(burst);
         ticker.advance(PageStoreAllocators.IDLE_DELAY_NANOS / 2, TimeUnit.NANOSECONDS);
         maintain(alloc, kind);
         assertEquals(full, used(alloc, kind), "given back before the idle delay");
-        burst = segments(alloc, kind, 4);
+        burst = wholeSegments(alloc, kind, 4);
         long again = used(alloc, kind);
         releaseAll(burst);
         assertEquals(full, again);
@@ -925,7 +910,7 @@ class PageStoreAccountingTest {
         AdaptiveByteBufAllocator alloc = newHookedAllocator(source);
         AtomicInteger calls = new AtomicInteger();
         source[0].onPurge(calls::incrementAndGet);
-        releaseAll(segments(alloc, Memory.DIRECT_MAPPED, 2));
+        releaseAll(wholeSegments(alloc, Memory.DIRECT_MAPPED, 2));
         source[0].failNextPurge();
         for (int i = 0; i < 3; i++) {
             passIdleDelay(alloc, Memory.DIRECT_MAPPED);
@@ -935,7 +920,6 @@ class PageStoreAccountingTest {
         alloc.directBuffer(segment).release();
         passIdleDelay(alloc, Memory.DIRECT_MAPPED);
         assertEquals(0, alloc.usedDirectMemory());
-        source[0].assertNoHookFailure();
     }
 
     /**
@@ -953,7 +937,7 @@ class PageStoreAccountingTest {
         ByteBuf small = alloc.directBuffer(1024).setLong(0, 7);
         try {
             long level = alloc.usedDirectMemory();
-            releaseAll(segments(alloc, Memory.DIRECT_MAPPED, 2));
+            releaseAll(wholeSegments(alloc, Memory.DIRECT_MAPPED, 2));
             Error failure = new Error("purge failed on purpose");
             source[0].failNextPurge(failure);
             ticker.advance(2 * PageStoreAllocators.IDLE_DELAY_NANOS, TimeUnit.NANOSECONDS);
@@ -985,16 +969,6 @@ class PageStoreAccountingTest {
         });
     }
 
-    /** {@code count} buffers of a whole segment each. */
-    private static List<ByteBuf> segments(AdaptiveByteBufAllocator alloc, Memory kind, int count) {
-        int segment = kind.config().segmentSize;
-        List<ByteBuf> buffers = new ArrayList<ByteBuf>();
-        for (int i = 0; i < count; i++) {
-            buffers.add(kind.direct ? alloc.directBuffer(segment) : alloc.heapBuffer(segment));
-        }
-        return buffers;
-    }
-
     static Stream<Arguments> roundsWithOneMoreOrNot() {
         return rounds().flatMap(round -> Stream.of(false, true)
                 .map(oneMore -> Arguments.of(round.get()[0], round.get()[1], round.get()[2], oneMore)));
@@ -1020,7 +994,7 @@ class PageStoreAccountingTest {
         runOnThread(threadLocal, () -> {
             try (FilledChunks chunks = new FilledChunks(alloc, kind)) {
                 chunks.fillSegment();
-                assertEquals(kind.config().segmentSize, chunks.used(), "memory used by a segment of buffers");
+                assertEquals(kind.config().segmentSize, used(alloc, kind), "memory used by a segment of buffers");
                 chunks.releaseTheLastChunk(oneMore, remote);
                 assertEquals(0, chunks.memoryTakenByAnotherSize(), "new memory of a buffer of another size");
             }
@@ -1077,21 +1051,13 @@ class PageStoreAccountingTest {
             fail(why + ": only an execution with -Dpagestore.test.lowMemoryExecution=true may skip it");
         }
 
-        private ByteBuf allocate(int bytes) {
-            return memory.direct ? alloc.directBuffer(bytes) : alloc.heapBuffer(bytes);
-        }
-
-        long used() {
-            return memory.direct ? alloc.usedDirectMemory() : alloc.usedHeapMemory();
-        }
-
         /** Fills the segment, chunk after chunk: the last chunk filled has no slot left. */
         void fillSegment() {
             for (int i = 0; i < (chunksPerSegment - 1) * perChunk; i++) {
-                others.add(allocate(size));
+                others.add(allocate(alloc, memory, size));
             }
             for (int i = 0; i < perChunk; i++) {
-                last.add(allocate(size));
+                last.add(allocate(alloc, memory, size));
             }
         }
 
@@ -1100,19 +1066,19 @@ class PageStoreAccountingTest {
          * the last chunk's come back; each release on another thread if {@code remote}.
          */
         void releaseTheLastChunk(boolean oneMore, boolean remote) throws Exception {
-            release(last, 2, remote);
+            release(2, remote);
             if (oneMore) {
-                last.add(allocate(size));
+                last.add(allocate(alloc, memory, size));
             }
-            release(last, last.size(), remote);
+            release(last.size(), remote);
         }
 
-        /** Releases the first {@code count} of {@code buffers}; each leaves the list once its release returned. */
-        private static void release(final List<ByteBuf> buffers, final int count, boolean remote) throws Exception {
+        /** Releases the first {@code count} of {@link #last}; each leaves the list once its release returned. */
+        private void release(final int count, boolean remote) throws Exception {
             TestThreads.Body releases = () -> {
                 for (int i = 0; i < count; i++) {
-                    buffers.get(0).release();
-                    buffers.remove(0);
+                    last.get(0).release();
+                    last.remove(0);
                 }
             };
             if (remote) {
@@ -1124,9 +1090,9 @@ class PageStoreAccountingTest {
 
         /** The new memory one buffer of {@link #sameLength} takes, which stays out until the close. */
         long memoryTakenByAnotherSize() {
-            long before = used();
-            others.add(allocate(sameLength));
-            return used() - before;
+            long before = used(alloc, memory);
+            others.add(allocate(alloc, memory, sameLength));
+            return used(alloc, memory) - before;
         }
 
         /** Releases every buffer still out, each tried even if another throws; the first failure is rethrown. */

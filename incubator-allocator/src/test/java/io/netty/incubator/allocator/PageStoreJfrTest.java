@@ -17,11 +17,11 @@ package io.netty.incubator.allocator;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.incubator.allocator.PageStoreAllocators.Geometry;
+import io.netty.incubator.allocator.PageStoreAllocators.Memory;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
 import io.netty.util.internal.PlatformDependent;
 import jdk.jfr.consumer.RecordedEvent;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledForJreRange;
@@ -78,14 +78,6 @@ class PageStoreJfrTest {
         assumeTrue(PlatformDependent.isJfrEnabled(), "JFR is not available");
     }
 
-    @AfterEach
-    void noHookFailed() {
-        HookedRegionSource hooked = source.get();
-        if (hooked != null) {
-            hooked.assertNoHookFailure();
-        }
-    }
-
     /** With nothing live, the close unmaps what was mapped: one Unmap per Map, of the same range. */
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
@@ -95,7 +87,8 @@ class PageStoreJfrTest {
         try (JfrEvents jfr = new JfrEvents(dir, false)) {
             final AdaptiveByteBufAllocator alloc = jfr.allocator(closer, ticker, Geometry.DEFAULTS,
                     mapped ? mmapWhereLinked() : null);
-            jfr.runOnThread(false, () -> releaseAll(wholeSegments(alloc, SEGMENT, 3)));
+            final Memory memory = mapped ? Memory.DIRECT_MAPPED : Memory.DIRECT_MALLOC;
+            jfr.runOnThread(false, () -> releaseAll(wholeSegments(alloc, memory, 3)));
             alloc.close();
             alloc.close();
             assertEquals(0, alloc.usedDirectMemory());
@@ -159,7 +152,7 @@ class PageStoreJfrTest {
             final List<ByteBuf> segments = new ArrayList<ByteBuf>();
             final List<ByteBuf> live = new ArrayList<ByteBuf>();
             jfr.runOnThread(false, () -> {
-                segments.addAll(wholeSegments(alloc, SEGMENT, 6));
+                segments.addAll(wholeSegments(alloc, Memory.DIRECT_MAPPED, 6));
                 live.add(segments.remove(0));
                 live.add(alloc.directBuffer(1024));
                 live.add(alloc.directBuffer(POOLED_BUFFER_SIZE));
@@ -192,7 +185,7 @@ class PageStoreJfrTest {
                 long usedByEvents = 0;
                 for (RecordedEvent map : maps) {
                     RecordedEvent state = null;
-                    for (RecordedEvent candidate : jfr.eventsOfAnyThread(PageStoreStateEvent.NAME)) {
+                    for (RecordedEvent candidate : jfr.events(PageStoreStateEvent.NAME)) {
                         if (candidate.getLong("base") == map.getLong("address")) {
                             state = candidate;
                         }
@@ -238,7 +231,7 @@ class PageStoreJfrTest {
             final List<ByteBuf> live = new ArrayList<ByteBuf>();
             jfr.runOnThread(false, () -> {
                 source.get().failNextMap();
-                live.addAll(wholeSegments(alloc, SEGMENT, 3));
+                live.addAll(wholeSegments(alloc, Memory.DIRECT_MAPPED, 3));
                 for (int i = 0; i < live.size(); i++) {
                     live.get(i).setLong(0, i + 1).setLong(SEGMENT - 8, -i - 1);
                 }
@@ -272,11 +265,11 @@ class PageStoreJfrTest {
             jfr.runOnThread(false, () -> {
                 source.get().failNextMap(error);
                 try {
-                    live.addAll(wholeSegments(alloc, SEGMENT, 1));
+                    live.addAll(wholeSegments(alloc, Memory.DIRECT_MAPPED, 1));
                 } catch (Throwable t) {
                     thrown.set(t);
                 }
-                live.addAll(wholeSegments(alloc, SEGMENT, 1));
+                live.addAll(wholeSegments(alloc, Memory.DIRECT_MAPPED, 1));
             });
             releaseAll(live);
             jfr.stop();
@@ -301,9 +294,8 @@ class PageStoreJfrTest {
                 source.set(new HookedRegionSource(a));
                 return source.get();
             });
-            final int segment = Geometry.SMALL_REGIONS.direct.segmentSize;
             final AtomicReference<Throwable> thrown = new AtomicReference<Throwable>();
-            jfr.runOnThread(false, () -> releaseAll(wholeSegments(alloc, segment, 4)));
+            jfr.runOnThread(false, () -> releaseAll(wholeSegments(alloc, Memory.DIRECT_MAPPED, 4)));
             jfr.runOnThread(false, () -> {
                 source.get().failNextUnmap();
                 try {

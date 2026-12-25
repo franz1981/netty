@@ -36,12 +36,12 @@ import static io.netty.incubator.allocator.BufferChecks.releaseAll;
 import static io.netty.incubator.allocator.PageStoreAllocators.allocateOrFail;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeDirectMemoryCounted;
 import static io.netty.incubator.allocator.PageStoreAllocators.credit;
-import static io.netty.incubator.allocator.PageStoreAllocators.fillLeaving;
+import static io.netty.incubator.allocator.PageStoreAllocators.fillAllButOneByte;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
-/** A refused charge is reported as a Reclaim event; it fills Netty's counter, so it has a JVM of its own. */
+/** A refused charge is reported as a Reclaim event. */
 @EnabledForJreRange(min = JRE.JAVA_11)
 @Isolated("Fills the direct memory counter up to its limit, and a recording takes every thread's events")
 class PageStoreReclaimEventTest {
@@ -72,7 +72,7 @@ class PageStoreReclaimEventTest {
                 } finally {
                     releaseAll(held);
                 }
-                long filler = fillLeaving(1);
+                long filler = fillAllButOneByte();
                 List<ByteBuf> served = new ArrayList<ByteBuf>();
                 try {
                     for (int i = 0; i < 3; i++) {

@@ -61,7 +61,7 @@ class PageStoreJfrBufferEventTest {
         final boolean spans = direct && directRegionsAreMapped();
         try (JfrEvents jfr = new JfrEvents(dir, false)) {
             final AdaptiveByteBufAllocator alloc = jfr.allocator(closer, ticker, Geometry.DEFAULTS, mmapWhereLinked());
-            Thread worker = jfr.runOnThread(fastThreadLocal, () -> {
+            jfr.runOnThread(fastThreadLocal, () -> {
                 final List<ByteBuf> buffers = new ArrayList<ByteBuf>();
                 for (int size : new int[] {100, 5000, 70_000, 300_000}) {
                     buffers.add(direct ? alloc.directBuffer(size) : alloc.heapBuffer(size));
@@ -72,7 +72,7 @@ class PageStoreJfrBufferEventTest {
             jfr.stop();
 
             List<Integer> allocated = new ArrayList<Integer>();
-            for (RecordedEvent event : jfr.eventsOf(AllocateBufferEvent.NAME, worker)) {
+            for (RecordedEvent event : jfr.events(AllocateBufferEvent.NAME)) {
                 int size = event.getInt("size");
                 allocated.add(size);
                 assertEquals(direct, event.getBoolean("direct"));
@@ -84,12 +84,12 @@ class PageStoreJfrBufferEventTest {
             }
             Collections.sort(allocated);
             assertEquals(Arrays.asList(100, 5000, 70_000, 100_000, 300_000), allocated);
-            List<RecordedEvent> grown = jfr.eventsOf(ReallocateBufferEvent.NAME, worker);
+            List<RecordedEvent> grown = jfr.events(ReallocateBufferEvent.NAME);
             assertEquals(1, grown.size());
             assertEquals(100, grown.get(0).getInt("size"));
             assertEquals(100_000, grown.get(0).getInt("newCapacity"));
             List<Integer> freed = new ArrayList<Integer>();
-            for (RecordedEvent event : jfr.eventsOf(FreeBufferEvent.NAME, worker)) {
+            for (RecordedEvent event : jfr.events(FreeBufferEvent.NAME)) {
                 freed.add(event.getInt("size"));
                 assertEquals(direct, event.getBoolean("direct"));
             }

@@ -21,6 +21,7 @@ import ch.qos.logback.core.AppenderBase;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.UnpooledByteBufAllocator;
 import io.netty.incubator.allocator.PageStoreAllocators.Geometry;
+import io.netty.incubator.allocator.PageStoreAllocators.Memory;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
 import io.netty.util.internal.CleanableDirectBuffer;
@@ -215,7 +216,7 @@ class PageStoreAfterUnlockTest {
                     return source[0];
                 });
         // the first region, full: the next segment, on any thread, needs another
-        List<ByteBuf> held = wholeSegments(alloc, segment, 4);
+        List<ByteBuf> held = wholeSegments(alloc, Memory.DIRECT_MAPPED, 4);
         Hook hook = new Hook("", () -> {
             TestThreads.Started other = TestThreads.start(false, () -> alloc.directBuffer(segment).release());
             try {

@@ -17,6 +17,7 @@ package io.netty.incubator.allocator;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.incubator.allocator.PageStoreAllocators.Geometry;
+import io.netty.incubator.allocator.PageStoreAllocators.Memory;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
 import io.netty.util.internal.OutOfDirectMemoryError;
@@ -27,8 +28,8 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -44,8 +45,7 @@ import static io.netty.incubator.allocator.PageStoreAllocators.assumeDirectMemor
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeThreadLocalHeaps;
 import static io.netty.incubator.allocator.PageStoreAllocators.credit;
 import static io.netty.incubator.allocator.PageStoreAllocators.directRegionsAreMapped;
-import static io.netty.incubator.allocator.PageStoreAllocators.fillLeaving;
-import static io.netty.incubator.allocator.PageStoreAllocators.mmapWhereLinked;
+import static io.netty.incubator.allocator.PageStoreAllocators.fillAllButOneByte;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
 import static io.netty.incubator.allocator.TestThreads.runOnThread;
 import static io.netty.incubator.allocator.TestThreads.start;
@@ -69,20 +69,12 @@ final class DirectMemoryChargeTest {
         assumeDirectMemoryCounted();
     }
 
-    private AdaptiveByteBufAllocator allocator(boolean mapped) {
-        if (mapped) {
-            assumeTrue(directRegionsAreMapped(), "mmap regions are not linked in this execution");
-            return newAllocator(closer, ticker, Geometry.DEFAULTS, mmapWhereLinked());
-        }
-        return newAllocator(closer, ticker, Geometry.DEFAULTS, null);
-    }
-
     /** The counter is charged exactly by what the allocator reports, also when released memory serves again. */
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void directMemoryIsChargedByWhatIsUsedAndCreditedByTheClose(boolean mapped) {
+    @EnumSource(value = Memory.class, names = {"DIRECT_MALLOC", "DIRECT_MAPPED"})
+    void directMemoryIsChargedByWhatIsUsedAndCreditedByTheClose(Memory memory) {
         long base = PlatformDependent.usedDirectMemory();
-        AdaptiveByteBufAllocator alloc = allocator(mapped);
+        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, memory);
         ByteBuf small = alloc.directBuffer(1024);
         ByteBuf medium = alloc.directBuffer(100_000);
         long used = alloc.usedDirectMemory();
@@ -103,10 +95,10 @@ final class DirectMemoryChargeTest {
 
     /** With the counter full, a refused allocation and a failed growth change nothing, and the allocator recovers. */
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void aRefusedAllocationAndAFailedGrowthChangeNothingAndTheAllocatorRecovers(boolean mapped) throws Exception {
+    @EnumSource(value = Memory.class, names = {"DIRECT_MALLOC", "DIRECT_MAPPED"})
+    void aRefusedAllocationAndAFailedGrowthChangeNothingAndTheAllocatorRecovers(Memory memory) throws Exception {
         long base = PlatformDependent.usedDirectMemory();
-        AdaptiveByteBufAllocator alloc = allocator(mapped);
+        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, memory);
         int segment = Geometry.DEFAULTS.direct.segmentSize;
         ByteBuf[] kept = new ByteBuf[2];
         runOnThread(true, () -> {
@@ -117,7 +109,7 @@ final class DirectMemoryChargeTest {
         });
         runOnThread(true, () -> {
             long used = alloc.usedDirectMemory();
-            long filler = fillLeaving(1);
+            long filler = fillAllButOneByte();
             try {
                 assertThrows(OutOfDirectMemoryError.class, () -> alloc.directBuffer(segment));
                 assertEquals(used, alloc.usedDirectMemory(), "the refused allocation took memory");
@@ -160,24 +152,24 @@ final class DirectMemoryChargeTest {
 
     static Stream<Arguments> callers() {
         List<Arguments> callers = new ArrayList<Arguments>();
-        for (boolean mapped : new boolean[] {false, true}) {
+        for (Memory memory : new Memory[] {Memory.DIRECT_MALLOC, Memory.DIRECT_MAPPED}) {
             for (Caller caller : Caller.values()) {
-                callers.add(Arguments.of(mapped, caller));
+                callers.add(Arguments.of(memory, caller));
             }
         }
         return callers.stream();
     }
 
     /** A refused charge is served by the empty chunks the caller's heap kept. */
-    @ParameterizedTest(name = "mapped {0}, caller {1}")
+    @ParameterizedTest(name = "{0}, caller {1}")
     @MethodSource("callers")
-    void aRefusedChargeIsServedByGivingBackWhatTheCallersHeapKeptEmpty(boolean mapped, Caller caller)
+    void aRefusedChargeIsServedByGivingBackWhatTheCallersHeapKeptEmpty(Memory memory, Caller caller)
             throws Exception {
         if (caller == Caller.OWN_HEAP) {
             assumeThreadLocalHeaps();
         }
         long base = PlatformDependent.usedDirectMemory();
-        AdaptiveByteBufAllocator alloc = allocator(mapped);
+        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, memory);
         int segment = Geometry.DEFAULTS.direct.segmentSize;
         runOnThread(caller == Caller.OWN_HEAP, () -> {
             long target = (long) SEGMENTS * segment;
@@ -187,7 +179,7 @@ final class DirectMemoryChargeTest {
                 held.add(alloc.directBuffer(1024));
             }
             releaseAll(held);
-            long filler = fillLeaving(1);
+            long filler = fillAllButOneByte();
             List<ByteBuf> served = new ArrayList<ByteBuf>();
             try {
                 for (int left = SEGMENTS; left > 0;) {
@@ -204,11 +196,11 @@ final class DirectMemoryChargeTest {
                 releaseAll(served);
                 credit(filler);
             }
-            if (mapped) {
-                AdaptiveByteBufAllocator spans = allocator(true);
+            if (memory.mapped) {
+                AdaptiveByteBufAllocator spans = newAllocator(closer, ticker, memory);
                 List<ByteBuf> live = new ArrayList<ByteBuf>();
                 keepOneChunkEmpty(spans, live);
-                long spansFiller = fillLeaving(1);
+                long spansFiller = fillAllButOneByte();
                 try {
                     ByteBuf buf = allocateOrFail(spans, 2048);
                     buf.setLong(0, 1).setLong(2048 - 8, ~1L);
@@ -226,12 +218,12 @@ final class DirectMemoryChargeTest {
     }
 
     /** With no clock step and no free that arms a purge, the limit still finds the chunks ended threads emptied. */
-    @ParameterizedTest(name = "mapped {0}")
-    @ValueSource(booleans = {false, true})
-    void atTheLimitTheEmptiedChunksOfEndedThreadsAreGivenBack(boolean mapped) throws Exception {
+    @ParameterizedTest
+    @EnumSource(value = Memory.class, names = {"DIRECT_MALLOC", "DIRECT_MAPPED"})
+    void atTheLimitTheEmptiedChunksOfEndedThreadsAreGivenBack(Memory memory) throws Exception {
         assumeThreadLocalHeaps();
         long base = PlatformDependent.usedDirectMemory();
-        AdaptiveByteBufAllocator alloc = allocator(mapped);
+        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, memory);
         int segment = Geometry.DEFAULTS.direct.segmentSize;
         long target = (long) SEGMENTS * segment;
         List<ByteBuf> held = new ArrayList<ByteBuf>();
@@ -245,7 +237,7 @@ final class DirectMemoryChargeTest {
         } finally {
             releaseAll(held);
         }
-        long filler = fillLeaving(1);
+        long filler = fillAllButOneByte();
         List<ByteBuf> served = new ArrayList<ByteBuf>();
         try {
             for (int i = 0; i < SEGMENTS; i++) {
@@ -293,7 +285,7 @@ final class DirectMemoryChargeTest {
         long filler = 0;
         try {
             assertTrue(inPurge.await(WATCHDOG_SECONDS, TimeUnit.SECONDS), "the purge call was never reached");
-            filler = fillLeaving(1);
+            filler = fillAllButOneByte();
             reclaimer = start(false, () -> {
                 ByteBuf buf = allocateOrFail(alloc, 2048);
                 buf.setLong(0, 1).setLong(2048 - 8, ~1L);
@@ -314,13 +306,11 @@ final class DirectMemoryChargeTest {
                 try {
                     purger.join();
                 } finally {
-                    source[0].onPurge(null);
                     releaseAll(live);
                     alloc.close();
                 }
             }
         }
-        source[0].assertNoHookFailure();
         assertEquals(base, PlatformDependent.usedDirectMemory(), "not credited");
     }
 

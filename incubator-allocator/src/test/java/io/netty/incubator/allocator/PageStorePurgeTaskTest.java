@@ -40,8 +40,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static io.netty.incubator.allocator.PageStoreAllocators.IDLE_DELAY_NANOS;
+import static io.netty.incubator.allocator.PageStoreAllocators.allocate;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumePooled;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumeThreadLocalHeaps;
+import static io.netty.incubator.allocator.PageStoreAllocators.used;
+import static io.netty.incubator.allocator.PageStoreAllocators.wholeSegments;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -190,9 +193,10 @@ class PageStorePurgeTaskTest {
     @EnumSource(Memory.class)
     void theTaskAloneGivesMemoryBackABatchARunAndAFreedSpanStartsItAgain(Memory memory) {
         AdaptiveByteBufAllocator alloc = newAllocator(memory);
-        held.addAll(segments(alloc, memory, 1));
+        assumePooled(memory.config().segmentSize);
+        held.addAll(wholeSegments(alloc, memory, 1));
         // more segments than one batch makes native calls for
-        release(segments(alloc, memory, 24));
+        release(wholeSegments(alloc, memory, 24));
         assertThat(executor.isScheduled()).isTrue();
 
         int shrinkingRuns = 0;
@@ -297,9 +301,10 @@ class PageStorePurgeTaskTest {
     @EnumSource(Memory.class)
     void closeWithATaskQueuedStopsIt(Memory memory) {
         AdaptiveByteBufAllocator alloc = newAllocator(memory);
+        assumePooled(memory.config().segmentSize);
         // left out across the close: its segment is never given back
-        held.addAll(segments(alloc, memory, 1));
-        release(segments(alloc, memory, 1));
+        held.addAll(wholeSegments(alloc, memory, 1));
+        release(wholeSegments(alloc, memory, 1));
         assertThat(executor.isScheduled()).isTrue();
 
         // on the executor's own thread
@@ -373,8 +378,9 @@ class PageStorePurgeTaskTest {
     void aScheduleThatThrowsDoesNotEscapeAndIsTriedAgain(Memory memory) {
         AdaptiveByteBufAllocator alloc = newAllocator(memory);
         int segment = memory.config().segmentSize;
+        assumePooled(segment);
         executor.refuses = true;
-        release(segments(alloc, memory, 2));
+        release(wholeSegments(alloc, memory, 2));
         assertThat(executor.isScheduled()).isFalse();
         // allocations alone, as without a task
         ticker.advance(2 * IDLE_DELAY_NANOS, TimeUnit.NANOSECONDS);
@@ -399,7 +405,8 @@ class PageStorePurgeTaskTest {
                     return source[0];
                 }, ticker, executor));
         int segment = Geometry.FOUR_SEGMENT_REGIONS.direct.segmentSize;
-        release(segments(alloc, Memory.DIRECT_MAPPED, 2));
+        assumePooled(segment);
+        release(wholeSegments(alloc, Memory.DIRECT_MAPPED, 2));
         source[0].failNextPurge(new Error("purge failed on purpose"));
 
         executor.runUntilStopped();
@@ -425,28 +432,10 @@ class PageStorePurgeTaskTest {
                 memory.mapped ? PageStoreAllocators.mmapWhereLinked() : null, ticker, executor));
     }
 
-    private static ByteBuf allocate(AdaptiveByteBufAllocator alloc, Memory memory, int size) {
-        return memory.direct ? alloc.directBuffer(size) : alloc.heapBuffer(size);
-    }
-
-    /** {@code count} buffers of a whole segment each. */
-    private static List<ByteBuf> segments(AdaptiveByteBufAllocator alloc, Memory memory, int count) {
-        assumePooled(memory.config().segmentSize);
-        List<ByteBuf> buffers = new ArrayList<ByteBuf>();
-        for (int i = 0; i < count; i++) {
-            buffers.add(allocate(alloc, memory, memory.config().segmentSize));
-        }
-        return buffers;
-    }
-
     private static void release(List<ByteBuf> buffers) {
         for (ByteBuf buf : buffers) {
             assertThat(buf.release()).isTrue();
         }
         buffers.clear();
-    }
-
-    private static long used(AdaptiveByteBufAllocator alloc) {
-        return alloc.usedDirectMemory() + alloc.usedHeapMemory();
     }
 }
