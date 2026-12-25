@@ -56,6 +56,9 @@ final class LinuxMmapLinker {
             } else {
                 try {
                     error = Linked.UNAVAILABILITY_CAUSE;
+                    if (error == null) {
+                        tryCalls();
+                    }
                 } catch (Throwable t) {
                     error = t;
                 }
@@ -73,6 +76,22 @@ final class LinuxMmapLinker {
     }
 
     private LinuxMmapLinker() {
+    }
+
+    /** Throws if a call fails: a container can forbid them, and the kernel refuses MADV_DONTNEED on locked memory. */
+    private static void tryCalls() {
+        int size = PageStoreConfig.SLICE_SIZE_BYTES;
+        long address = mmap(size);
+        try {
+            ByteBuffer memory = wrap(address, size);
+            memory.put(0, (byte) 1);
+            madviseDontNeed(address, size);
+            if (memory.get(0) != 0) {
+                throw new UnsupportedOperationException("madvise(MADV_DONTNEED) did not give memory back");
+            }
+        } finally {
+            munmap(address, size);
+        }
     }
 
     static boolean isAvailable() {
