@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 /** Immutable geometry of one {@link PageStore}: slice, segment, region, idle delay. */
 final class PageStoreConfig {
     private static final InternalLogger logger = InternalLoggerFactory.getInstance(PageStoreConfig.class);
+    /** A power of two. */
     static final int SLICE_SIZE_BYTES = 64 * 1024;
     /** One bit per slice in a segment's bitmap. */
     private static final int MAX_SEGMENT_SIZE_BYTES = Long.SIZE * SLICE_SIZE_BYTES;
@@ -36,8 +37,7 @@ final class PageStoreConfig {
     static final boolean MMAP = SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.mmap", false);
     /** {@code io.netty.allocator.pagestore.segmentRegionSize}: size of the {@code mmap} regions; 0: {@code malloc}. */
     static final int SEGMENT_REGION_SIZE_BYTES = clampRegionSize(SystemPropertyUtil.getInt(
-            "io.netty.allocator.pagestore.segmentRegionSize", defaultRegionSize(SEGMENT_SIZE_BYTES)),
-            SEGMENT_SIZE_BYTES);
+            "io.netty.allocator.pagestore.segmentRegionSize", defaultRegionSize(SEGMENT_SIZE_BYTES)));
 
     /** {@code io.netty.allocator.pagestore.purgeDelay}: unused memory goes back in about this many ms. */
     private static final long PURGE_DELAY_MILLIS = clamp(
@@ -98,11 +98,12 @@ final class PageStoreConfig {
         return Long.SIZE * segmentSize;
     }
 
-    private static int clampRegionSize(int size, int segmentSize) {
+    private static int clampRegionSize(int size) {
         if (size == 0) {
             return 0;
         }
-        return (int) clamp(round(size, segmentSize), 2L * segmentSize, (long) Long.SIZE * segmentSize);
+        return (int) clamp(round(size, SEGMENT_SIZE_BYTES), 2L * SEGMENT_SIZE_BYTES,
+                (long) Long.SIZE * SEGMENT_SIZE_BYTES);
     }
 
     static int clampSegmentSize(int size) {
@@ -126,11 +127,10 @@ final class PageStoreConfig {
      */
     final int regionSize;
 
-    PageStoreConfig(int segmentSize, int sliceSize, long idleDelayNanos, int regionSize) {
-        assert (sliceSize & sliceSize - 1) == 0 : "slices of a power of two";
+    PageStoreConfig(int segmentSize, long idleDelayNanos, int regionSize) {
         this.segmentSize = segmentSize;
-        this.sliceSize = sliceSize;
-        sliceShift = Integer.numberOfTrailingZeros(sliceSize);
+        sliceSize = SLICE_SIZE_BYTES;
+        sliceShift = Integer.numberOfTrailingZeros(SLICE_SIZE_BYTES);
         this.idleDelayNanos = idleDelayNanos;
         purgeCheckNanos = idleDelayNanos >>> 2;
         assert regionSize >= 0 && regionSize % segmentSize == 0 && regionSize / segmentSize <= Long.SIZE : regionSize;
@@ -139,15 +139,15 @@ final class PageStoreConfig {
 
     /** For a store without {@code mmap}: regions of one segment from the memory source. */
     PageStoreConfig withMallocRegions() {
-        return new PageStoreConfig(segmentSize, sliceSize, idleDelayNanos, segmentSize);
+        return new PageStoreConfig(segmentSize, idleDelayNanos, segmentSize);
     }
 
     static PageStoreConfig heapDefaults() {
-        return new PageStoreConfig(HEAP_SEGMENT_SIZE_BYTES, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0);
+        return new PageStoreConfig(HEAP_SEGMENT_SIZE_BYTES, IDLE_DELAY_NANOS, 0);
     }
 
     static PageStoreConfig directDefaults() {
-        return new PageStoreConfig(SEGMENT_SIZE_BYTES, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, SEGMENT_REGION_SIZE_BYTES);
+        return new PageStoreConfig(SEGMENT_SIZE_BYTES, IDLE_DELAY_NANOS, SEGMENT_REGION_SIZE_BYTES);
     }
 
     int segmentsPerRegion() {

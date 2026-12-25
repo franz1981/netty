@@ -81,8 +81,8 @@ final class Segment {
             Arrays.fill(freedAt, committedAt);
             Arrays.fill(everCommitted, true);
         }
-        sharedSpans = new LargeSpanChunk(store, false);
-        threadLocalSpans = new LargeSpanChunk(store, true);
+        sharedSpans = new LargeSpanChunk(false);
+        threadLocalSpans = new LargeSpanChunk(true);
     }
 
     private static long mask(int start, int n) {
@@ -307,7 +307,7 @@ final class Segment {
         private final int maxColours;
 
         /** {@code threadLocal}: for the JFR events. */
-        LargeSpanChunk(PageStore store, boolean threadLocal) {
+        LargeSpanChunk(boolean threadLocal) {
             super(buffer, store.allocator, true, store.config.segmentSize);
             this.threadLocal = threadLocal;
             maxColours = buffer.isDirect() ? MAX_SPAN_COLOURS : 1;

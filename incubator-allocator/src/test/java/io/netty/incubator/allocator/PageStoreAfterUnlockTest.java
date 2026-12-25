@@ -243,7 +243,7 @@ class PageStoreAfterUnlockTest {
 
     private static PageStoreConfig config(boolean smallSegments) {
         assumePooled(LARGE);
-        return smallSegments ? new PageStoreConfig(3 * SLICE_SIZE_BYTES, SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0)
+        return smallSegments ? new PageStoreConfig(3 * SLICE_SIZE_BYTES, IDLE_DELAY_NANOS, 0)
                 : Geometry.DEFAULTS.direct;
     }
 

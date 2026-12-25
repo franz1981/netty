@@ -355,7 +355,7 @@ final class AdaptivePoolingAllocator {
         try {
             return memory.allocate(size, maxCapacity);
         } catch (OutOfMemoryError e) {
-            if (!PageStore.reclaimCanServe(e, pageStore.mapsNewRegions())) {
+            if (!pageStore.reclaimCanServe(e)) {
                 throw e;
             }
             pageStore.reclaim(heap);

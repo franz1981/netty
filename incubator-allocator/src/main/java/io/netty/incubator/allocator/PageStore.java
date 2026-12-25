@@ -368,7 +368,7 @@ final class PageStore {
         try {
             return claimSpanOnce(slices, threadLocal);
         } catch (OutOfMemoryError e) {
-            if (!reclaimCanServe(e, mmap != null)) {
+            if (!reclaimCanServe(e)) {
                 throw e;
             }
             reclaim(heap);
@@ -783,7 +783,7 @@ final class PageStore {
         try {
             return claimSegmentsOnce(segmentCount);
         } catch (OutOfMemoryError e) {
-            if (!reclaimCanServe(e, mmap != null)) {
+            if (!reclaimCanServe(e)) {
                 throw e;
             }
             reclaim(heap);
@@ -898,12 +898,12 @@ final class PageStore {
      * N bytes of direct buffer memory", "Direct buffer memory" before JDK 17) only when new regions are not mapped, as
      * the JDK does not count mapped memory; the Java heap's never.
      */
-    static boolean reclaimCanServe(OutOfMemoryError e, boolean mapsNewRegions) {
+    boolean reclaimCanServe(OutOfMemoryError e) {
         if (e instanceof OutOfDirectMemoryError) {
             return true;
         }
         String message = e.getMessage();
-        return !mapsNewRegions && message != null && message.contains("irect buffer memory");
+        return mmap == null && message != null && message.contains("irect buffer memory");
     }
 
     /** Not 0: a slice stamped after a reclaim read the clock has a negative wait and must count as idle too. */

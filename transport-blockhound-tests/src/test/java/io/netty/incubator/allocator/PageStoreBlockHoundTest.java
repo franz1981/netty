@@ -56,7 +56,7 @@ class PageStoreBlockHoundTest {
             && ("x86_64".equals(PlatformDependent.normalizedArch())
             || "aarch_64".equals(PlatformDependent.normalizedArch()));
     /** Mapped regions that hold more than a segment. */
-    private static final PageStoreConfig CONFIG = new PageStoreConfig(SEGMENT_SIZE, PageStoreConfig.SLICE_SIZE_BYTES,
+    private static final PageStoreConfig CONFIG = new PageStoreConfig(SEGMENT_SIZE,
             TimeUnit.SECONDS.toNanos(10), 2 * SEGMENT_SIZE);
 
     private final MockTicker ticker = Ticker.newMockTicker();

@@ -68,7 +68,7 @@ public final class AdaptiveByteBufAllocator extends AbstractByteBufAllocator
      */
     public AdaptiveByteBufAllocator(boolean preferDirect, boolean useCacheForNonEventLoopThreads) {
         this(preferDirect, useCacheForNonEventLoopThreads, PageStoreConfig.directDefaults(),
-                PageStoreConfig.heapDefaults(), defaultMmapSource(PageStoreConfig.directDefaults()),
+                PageStoreConfig.heapDefaults(), defaultMmapSource(),
                 Ticker.systemTicker(), PageStoreConfig.PURGE_WHEN_IDLE ? GlobalEventExecutor.INSTANCE : null);
     }
 
@@ -88,19 +88,18 @@ public final class AdaptiveByteBufAllocator extends AbstractByteBufAllocator
     }
 
     /** mmap regions if asked for and libc can be bound (Java 23+, Linux, native access); else {@code null}. */
-    private static Function<AdaptiveByteBufAllocator, MmapRegionSource> defaultMmapSource(
-            PageStoreConfig directConfig) {
+    private static Function<AdaptiveByteBufAllocator, MmapRegionSource> defaultMmapSource() {
         if (!PageStoreConfig.MMAP) {
             logger.debug("Direct regions: one segment each from malloc, "
                     + "-Dio.netty.allocator.pagestore.mmap is not true");
-        } else if (directConfig.regionSize <= 0) {
+        } else if (PageStoreConfig.SEGMENT_REGION_SIZE_BYTES <= 0) {
             logger.debug("Direct regions: one segment each from malloc, "
                     + "-Dio.netty.allocator.pagestore.segmentRegionSize is 0");
         } else if (!LinuxMmapLinker.isAvailable()) {
             logger.debug("Direct regions: one segment each from malloc, mmap(2) is not available: {}",
                     LinuxMmapLinker.unavailabilityCause().toString());
         } else {
-            logger.debug("Direct regions: {} bytes each, mmap(2)", directConfig.regionSize);
+            logger.debug("Direct regions: {} bytes each, mmap(2)", PageStoreConfig.SEGMENT_REGION_SIZE_BYTES);
             MmapRegionSource.warnIfKernelPredates617();
             return new Function<AdaptiveByteBufAllocator, MmapRegionSource>() {
                 @Override
