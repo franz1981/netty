@@ -93,7 +93,10 @@ class MmapRegionSource {
     AbstractByteBuf map(int size, int maxCapacity, boolean charged) {
         long address = LinuxMmapLinker.mmap(size);
         try {
-            if (!charged) {
+            if (charged) {
+                // Never purged in parts, so nothing refills what was given back; filling it whole gets cheaper.
+                LinuxMmapLinker.madviseHugePage(address, size);
+            } else {
                 // With huge pages the kernel can fill purged slices again; the store counts them as empty and purges
                 // them only after it has used them again.
                 LinuxMmapLinker.madviseNoHugePage(address, size);

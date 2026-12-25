@@ -111,6 +111,11 @@ final class LinuxMmapLinker {
         Linked.madvise(address, length, Linked.MADV_NOHUGEPAGE);
     }
 
+    static void madviseHugePage(long address, long length) {
+        // Result ignored: a kernel without huge pages rejects the call, and the memory works all the same.
+        Linked.madvise(address, length, Linked.MADV_HUGEPAGE);
+    }
+
     static ByteBuffer wrap(long address, int size) {
         return Linked.wrap(address, size);
     }
@@ -122,6 +127,7 @@ final class LinuxMmapLinker {
         static final int MAP_ANONYMOUS = 0x20;
         static final int MAP_NORESERVE = 0x4000;
         static final int MADV_DONTNEED = 4;
+        static final int MADV_HUGEPAGE = 14;
         static final int MADV_NOHUGEPAGE = 15;
         static final long MAP_FAILED = -1L;
 

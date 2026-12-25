@@ -30,6 +30,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Paths;
 
 import static io.netty.incubator.allocator.PageStoreAllocators.allocateOrFail;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
@@ -141,7 +142,9 @@ final class NettyDirectMemoryLimitTest {
             assertEquals(1, buf.getByte(0));
             assertEquals(2, buf.getByte(size - 1));
             assertEquals(!mapRefused, everyMappingHas("nr", address, size), "mapped, or from malloc if refused");
-            assertFalse(everyMappingHas("nh", address, size), "huge pages refused");
+            if (Files.isDirectory(Paths.get("/sys/kernel/mm/transparent_hugepage"))) {
+                assertEquals(!mapRefused, everyMappingHas("hg", address, size), "huge pages asked for the mapping");
+            }
             assertEquals(size, PlatformDependent.usedDirectMemory(), "not charged once, whole");
             assertThrows(OutOfDirectMemoryError.class, () -> alloc.directBuffer(size).release());
             assertEquals(size, PlatformDependent.usedDirectMemory(), "the refused buffer left a charge");

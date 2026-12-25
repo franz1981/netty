@@ -106,7 +106,8 @@ public class PageStoreMmapOptInTest {
 
     /**
      * Whether the range has mappings and each has {@code flag} in its {@code VmFlags}: {@code nh} once
-     * {@code madvise(MADV_NOHUGEPAGE)} was accepted, {@code nr} for {@code MAP_NORESERVE}.
+     * {@code madvise(MADV_NOHUGEPAGE)} was accepted, {@code hg} once {@code MADV_HUGEPAGE} was,
+     * {@code nr} for {@code MAP_NORESERVE}.
      */
     static boolean everyMappingHas(String flag, long address, long length) throws IOException {
         boolean inRange = false;

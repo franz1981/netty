@@ -54,5 +54,8 @@ about 20 seconds after a burst:
   them, memory use can grow again by itself after a burst. This matters where
   `/sys/kernel/mm/transparent_hugepage/enabled` shows `[always]`: buffers can be slower there, most of all in a burst
   right after memory was freed.
+- With `mmap`, a buffer above 256 MiB (128 MiB if `-Xmx` is 512 MiB or less) asks for huge pages instead. It can fill
+  faster, but even a one-byte write can take 2 MiB of memory instead of 4 KiB (on x86_64), so small writes spread over
+  the whole buffer can make it take its full size.
 
 Many design ideas come from [mimalloc](https://www.microsoft.com/en-us/research/publication/mimalloc-free-list-sharding-in-action/).
