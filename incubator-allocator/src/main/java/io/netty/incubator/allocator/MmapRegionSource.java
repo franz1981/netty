@@ -18,6 +18,7 @@ package io.netty.incubator.allocator;
 import io.netty.buffer.AbstractByteBuf;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.util.internal.CleanableDirectBuffer;
+import io.netty.util.internal.PlatformDependent;
 import io.netty.util.internal.SystemPropertyUtil;
 import io.netty.util.internal.logging.InternalLogger;
 import io.netty.util.internal.logging.InternalLoggerFactory;
@@ -26,10 +27,10 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Regions of a direct {@link PageStore}: one anonymous {@code mmap(2)} each, purged in parts with
- * {@code madvise(MADV_DONTNEED)} (a purged range reads zero). Its instances have no mutable state: any threads map,
- * unmap and purge at once, each the memory it holds. A mapping is not charged to the direct memory counter; the store
- * charges the slices it commits.
+ * Mapped memory of a direct {@link PageStore}, one anonymous {@code mmap(2)} for each region and for each buffer too
+ * large for one; a region is purged in parts with {@code madvise(MADV_DONTNEED)} (a purged range reads zero). Its
+ * instances have no mutable state: any threads map, unmap and purge at once, each the memory it holds. A region is not
+ * charged to the direct memory counter, the store charges the slices it commits; a buffer's own mapping is charged.
  */
 class MmapRegionSource {
     private static final InternalLogger logger = InternalLoggerFactory.getInstance(MmapRegionSource.class);
@@ -70,14 +71,35 @@ class MmapRegionSource {
         }
     }
 
-    /** Maps {@code size} bytes without touching them. Releasing the returned {@link Roots} direct root unmaps them. */
     AbstractByteBuf allocateRegion(int size) {
+        return map(size, size, false);
+    }
+
+    /** For one buffer: charged whole to the direct memory counter until it is unmapped, and never purged in parts. */
+    AbstractByteBuf allocateOwn(int size, int maxCapacity) {
+        PlatformDependent.incrementMemoryCounter(size);
+        try {
+            return map(size, maxCapacity, true);
+        } catch (Throwable t) {
+            PlatformDependent.decrementMemoryCounter(size);
+            throw t;
+        }
+    }
+
+    /**
+     * Maps {@code size} bytes without touching them. Releasing the returned {@link Roots} direct root unmaps them and,
+     * if {@code charged}, takes them off the direct memory counter; else they are a region.
+     */
+    AbstractByteBuf map(int size, int maxCapacity, boolean charged) {
         long address = LinuxMmapLinker.mmap(size);
         try {
-            // With huge pages the kernel can fill purged slices again; the store counts them as empty and purges them
-            // only after it has used them again.
-            LinuxMmapLinker.madviseNoHugePage(address, size);
-            return Roots.direct(allocator, new Mapping(LinuxMmapLinker.wrap(address, size), address), size);
+            if (!charged) {
+                // With huge pages the kernel can fill purged slices again; the store counts them as empty and purges
+                // them only after it has used them again.
+                LinuxMmapLinker.madviseNoHugePage(address, size);
+            }
+            Mapping mapping = new Mapping(LinuxMmapLinker.wrap(address, size), address, charged);
+            return Roots.direct(allocator, mapping, maxCapacity);
         } catch (Throwable t) {
             try {
                 LinuxMmapLinker.munmap(address, size);
@@ -104,10 +126,12 @@ class MmapRegionSource {
     private final class Mapping implements CleanableDirectBuffer {
         private final ByteBuffer buffer;
         final long address;
+        private final boolean charged;
 
-        Mapping(ByteBuffer buffer, long address) {
+        Mapping(ByteBuffer buffer, long address, boolean charged) {
             this.buffer = buffer;
             this.address = address;
+            this.charged = charged;
         }
 
         @Override
@@ -117,7 +141,13 @@ class MmapRegionSource {
 
         @Override
         public void clean() {
-            unmap(address, buffer.capacity());
+            try {
+                unmap(address, buffer.capacity());
+            } finally {
+                if (charged) {
+                    PlatformDependent.decrementMemoryCounter(buffer.capacity());
+                }
+            }
         }
 
         @Override

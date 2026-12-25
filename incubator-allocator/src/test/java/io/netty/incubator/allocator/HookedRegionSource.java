@@ -32,7 +32,7 @@ final class HookedRegionSource extends MmapRegionSource {
         super(allocator);
     }
 
-    /** The next mapping of a region fails with a {@link NativeCallException}, once. */
+    /** The next mapping fails with a {@link NativeCallException}, once. */
     void failNextMap() {
         failNextMap.set(new NativeCallException("mapping failed on purpose"));
     }
@@ -42,7 +42,7 @@ final class HookedRegionSource extends MmapRegionSource {
         return failNextMap.get() == null;
     }
 
-    /** The next mapping of a region fails with {@code error}, once. */
+    /** The next mapping fails with {@code error}, once. */
     void failNextMap(Error error) {
         failNextMap.set(error);
     }
@@ -57,12 +57,12 @@ final class HookedRegionSource extends MmapRegionSource {
         failNextPurge.set(error);
     }
 
-    /** The next unmap of a region is done, then fails with a {@link NativeCallException}, once. */
+    /** The next unmap is done, then fails with a {@link NativeCallException}, once. */
     void failNextUnmap() {
         failNextUnmap.set(new NativeCallException("unmapping failed on purpose"));
     }
 
-    /** The next unmap of a region is done, then fails with {@code error}, once. */
+    /** The next unmap is done, then fails with {@code error}, once. */
     void failNextUnmap(Error error) {
         failNextUnmap.set(error);
     }
@@ -73,12 +73,12 @@ final class HookedRegionSource extends MmapRegionSource {
     }
 
     @Override
-    AbstractByteBuf allocateRegion(int size) {
+    AbstractByteBuf map(int size, int maxCapacity, boolean charged) {
         Throwable failure = failNextMap.getAndSet(null);
         if (failure != null) {
             PlatformDependent.throwException(failure);
         }
-        return super.allocateRegion(size);
+        return super.map(size, maxCapacity, charged);
     }
 
     @Override

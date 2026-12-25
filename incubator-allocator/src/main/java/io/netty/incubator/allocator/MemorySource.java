@@ -17,7 +17,7 @@ package io.netty.incubator.allocator;
 
 import io.netty.buffer.AbstractByteBuf;
 
-/** Memory not carved out of an {@code mmap} region (see {@link MmapRegionSource}). Called from any thread. */
+/** Memory not from {@link MmapRegionSource}. Called from any thread. */
 interface MemorySource {
     /** The result must be a {@link RootAccess} (see {@link Roots}), else {@code ClassCastException}. */
     AbstractByteBuf allocate(int initialCapacity, int maxCapacity);

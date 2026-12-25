@@ -41,7 +41,7 @@ public class PageStoreMmapOptInTest {
     @RegisterExtension
     final AllocatorCloser closer = new AllocatorCloser();
 
-    private static final Path SMAPS = Paths.get("/proc/self/smaps");
+    static final Path SMAPS = Paths.get("/proc/self/smaps");
     private static final boolean NATIVE_ACCESS = Boolean.getBoolean("pagestore.test.nativeAccess")
             && "linux".equals(PlatformDependent.normalizedOs())
             && ("x86_64".equals(PlatformDependent.normalizedArch())
@@ -91,7 +91,7 @@ public class PageStoreMmapOptInTest {
         // A whole region: two segments.
         ByteBuf buf = allocator.directBuffer(2 * PageStoreConfig.SEGMENT_SIZE_BYTES);
         try {
-            assertTrue(refusesHugePages(buf.memoryAddress(), buf.capacity()), "a mapping without the nh flag");
+            assertTrue(everyMappingHas("nh", buf.memoryAddress(), buf.capacity()), "a mapping without the nh flag");
         } finally {
             buf.release();
         }
@@ -104,10 +104,13 @@ public class PageStoreMmapOptInTest {
         LinuxMmapLinker.madviseNoHugePage(1, 1);
     }
 
-    /** Whether every mapping in the range has the {@code nh} flag: {@code madvise(MADV_NOHUGEPAGE)} was accepted. */
-    private static boolean refusesHugePages(long address, long length) throws IOException {
+    /**
+     * Whether the range has mappings and each has {@code flag} in its {@code VmFlags}: {@code nh} once
+     * {@code madvise(MADV_NOHUGEPAGE)} was accepted, {@code nr} for {@code MAP_NORESERVE}.
+     */
+    static boolean everyMappingHas(String flag, long address, long length) throws IOException {
         boolean inRange = false;
-        boolean refused = false;
+        boolean has = false;
         // A mapping is a "start-end ..." line followed by its fields, VmFlags the one read here.
         for (String line : Files.readAllLines(SMAPS, StandardCharsets.ISO_8859_1)) {
             String first = line.substring(0, line.indexOf(' '));
@@ -117,12 +120,12 @@ public class PageStoreMmapOptInTest {
                 long end = Long.parseUnsignedLong(first.substring(dash + 1), 16);
                 inRange = BufferChecks.overlaps(start, end - start, address, length);
             } else if (inRange && line.startsWith("VmFlags:")) {
-                refused = line.contains(" nh");
-                if (!refused) {
+                has = line.contains(" " + flag);
+                if (!has) {
                     return false;
                 }
             }
         }
-        return refused;
+        return has;
     }
 }

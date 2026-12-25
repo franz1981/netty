@@ -28,9 +28,15 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.io.IOException;
+import java.nio.file.Files;
+
 import static io.netty.incubator.allocator.PageStoreAllocators.allocateOrFail;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
+import static io.netty.incubator.allocator.PageStoreMmapOptInTest.SMAPS;
+import static io.netty.incubator.allocator.PageStoreMmapOptInTest.everyMappingHas;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -107,5 +113,42 @@ final class NettyDirectMemoryLimitTest {
         }
         second.close();
         assertEquals(0, PlatformDependent.usedDirectMemory(), "closing left a charge");
+    }
+
+    /** Above a region it has memory of its own, from malloc if mmap(2) refuses: charged whole until its release. */
+    @ParameterizedTest(name = "mapping refused: {0}")
+    @ValueSource(booleans = {false, true})
+    void aBufferAboveARegionIsChargedOnceAndGivenBackByItsRelease(boolean mapRefused) throws IOException {
+        assumeTrue(Files.isReadable(SMAPS), "no readable /proc/self/smaps");
+        HookedRegionSource[] source = new HookedRegionSource[1];
+        AdaptiveByteBufAllocator alloc = newAllocator(closer, ticker, Geometry.SMALL_REGIONS, a -> {
+            source[0] = new HookedRegionSource(a);
+            return source[0];
+        });
+        int region = Geometry.SMALL_REGIONS.direct.regionSize;
+        allocateOrFail(alloc, region).release();
+        // Its segments stay committed: the next buffer is refused a charge until they are reclaimed.
+        assertEquals(region, PlatformDependent.usedDirectMemory(), "a buffer of a region's size is not in one");
+        if (mapRefused) {
+            source[0].failNextMap();
+        }
+        int size = region + region / 2 - 1;
+        ByteBuf buf = allocateOrFail(alloc, size);
+        long address = buf.memoryAddress();
+        try {
+            assertEquals(size, buf.capacity());
+            buf.setByte(0, 1).setByte(size - 1, 2);
+            assertEquals(1, buf.getByte(0));
+            assertEquals(2, buf.getByte(size - 1));
+            assertEquals(!mapRefused, everyMappingHas("nr", address, size), "mapped, or from malloc if refused");
+            assertFalse(everyMappingHas("nh", address, size), "huge pages refused");
+            assertEquals(size, PlatformDependent.usedDirectMemory(), "not charged once, whole");
+            assertThrows(OutOfDirectMemoryError.class, () -> alloc.directBuffer(size).release());
+            assertEquals(size, PlatformDependent.usedDirectMemory(), "the refused buffer left a charge");
+        } finally {
+            buf.release();
+        }
+        assertFalse(everyMappingHas("nr", address, size), "the release left the mapping");
+        assertEquals(0, PlatformDependent.usedDirectMemory(), "the release left a charge");
     }
 }

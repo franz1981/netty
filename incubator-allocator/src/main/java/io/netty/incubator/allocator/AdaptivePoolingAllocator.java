@@ -101,7 +101,6 @@ final class AdaptivePoolingAllocator {
     private static final int POOLED_SIZE_CLASSES_COUNT =
             IS_LOW_MEM ? SizeClassTable.sizeClassIndex(LOW_MEM_MAX_SIZE_CLASS) + 1 : SIZE_CLASSES_COUNT;
 
-    private final MemorySource memory;
     private final LongAdder usedMemory = new LongAdder();
     /**
      * The stripes, a power of two: replaced by one twice as long, up to {@link #MAX_STRIPES}, when threads that found
@@ -133,7 +132,6 @@ final class AdaptivePoolingAllocator {
         table = new SizeClassTable(config, direct);
         pageStore = new PageStore(this, config, memory, mmap, ticker, purgeExecutor);
         largeSpanLimit = config.segmentSize;
-        this.memory = memory;
         stripes = new Heap[] {new Heap(this, new StampedLock(), null, null)};
 
         threadLocalHeap = THREAD_LOCAL_HEAPS ? new FastThreadLocal<Heap>() {
@@ -353,13 +351,13 @@ final class AdaptivePoolingAllocator {
     /** If the direct memory limit refuses it, tries once more after a {@link PageStore#reclaim}. */
     private AbstractByteBuf allocateOwn(int size, int maxCapacity, Heap heap) {
         try {
-            return memory.allocate(size, maxCapacity);
+            return pageStore.allocateOwn(size, maxCapacity);
         } catch (OutOfMemoryError e) {
             if (!pageStore.reclaimCanServe(e)) {
                 throw e;
             }
             pageStore.reclaim(heap);
-            return memory.allocate(size, maxCapacity);
+            return pageStore.allocateOwn(size, maxCapacity);
         }
     }
 
@@ -1728,7 +1726,7 @@ final class AdaptivePoolingAllocator {
 
     /**
      * One buffer that owns its memory, freed with it: whole segments of a region for a buffer above a segment ({@link
-     * PageStore#claimSegments}), else an allocation of its own from the {@link MemorySource}.
+     * PageStore#claimSegments}), else memory of its own ({@link PageStore#allocateOwn}).
      */
     private static final class OneShotChunk extends Chunk {
         /** The region of the {@link #segmentCount} segments from {@link #firstSegment} this buffer holds, or null. */

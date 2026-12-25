@@ -33,7 +33,7 @@ final class PageStoreConfig {
             "io.netty.allocator.pagestore.segmentSize",
             AdaptivePoolingAllocator.IS_LOW_MEM ? 2 * 1024 * 1024 : MAX_SEGMENT_SIZE_BYTES));
     private static final int SEGMENT_SIZE_UNIT_BYTES = 2 * 1024 * 1024;
-    /** {@code io.netty.allocator.pagestore.mmap}: cut direct segments from {@code mmap(2)} regions; default false. */
+    /** {@code io.netty.allocator.pagestore.mmap}: take direct memory from {@code mmap(2)}; default false. */
     static final boolean MMAP = SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.mmap", false);
     /** {@code io.netty.allocator.pagestore.segmentRegionSize}: size of the {@code mmap} regions; 0: {@code malloc}. */
     static final int SEGMENT_REGION_SIZE_BYTES = clampRegionSize(SystemPropertyUtil.getInt(

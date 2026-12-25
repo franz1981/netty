@@ -774,6 +774,19 @@ final class PageStore {
         }
     }
 
+    /** Any thread: memory of its own for one buffer, a mapping if no mapped region is large enough for it. */
+    AbstractByteBuf allocateOwn(int size, int maxCapacity) {
+        MmapRegionSource mmap = this.mmap;
+        if (mmap != null && size > config.regionSize) {
+            try {
+                return mmap.allocateOwn(size, maxCapacity);
+            } catch (NativeCallException | IllegalStateException e) {
+                // refused by mmap(2), or too large for the JDK to wrap: from malloc, whose error the caller gets
+            }
+        }
+        return memory.allocate(size, maxCapacity);
+    }
+
     /**
      * Any thread, no lock: claims {@code segmentCount} consecutive empty segments of one region, mapping one when none
      * has them; -1 when a region cannot hold that many. Every slice is committed; give them back with {@link

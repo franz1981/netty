@@ -37,7 +37,7 @@ about 20 seconds after a burst:
 |---|---|---|---|
 | `io.netty.allocator.pagestore.purgeDelay` | 16000 (ms) | About how long unused memory is kept. Some of it is freed earlier. After a large burst it can take longer. | Lower: more work when the next burst comes. Higher: more memory held between bursts. |
 | `io.netty.allocator.pagestore.purgeWhenIdle` | `false` | `true`: memory is also freed while your application allocates nothing. `false`: only while it allocates. | A background timer, and an extra task on each event loop that used memory. |
-| `io.netty.allocator.pagestore.mmap` | `false` | `true`: also frees the unused parts of a direct memory block that is still in use. | Needs Linux on x86_64 or aarch64, Java 23 or later and `--enable-native-access=ALL-UNNAMED` (on the module path: `=io.netty.incubator.allocator`); otherwise it is ignored. If Linux refuses an `mmap` call, new blocks are allocated without it and nothing is logged. |
+| `io.netty.allocator.pagestore.mmap` | `false` | `true`: also frees the unused parts of a direct memory block that is still in use. | Needs Linux on x86_64 or aarch64, Java 23 or later and `--enable-native-access=ALL-UNNAMED` (on the module path: `=io.netty.incubator.allocator`); otherwise it is ignored. If Linux refuses an `mmap` call, the memory is allocated without it and nothing is logged. |
 
 ## Known limits
 
@@ -50,8 +50,9 @@ about 20 seconds after a burst:
   suspension or wake a suspended loop.
 - With `-Dio.netty.maxDirectMemory=0`, nothing limits how much memory `mmap` takes.
 - With `mmap` on Linux before 6.17, freeing memory can briefly block other threads that map or free memory.
-- With `mmap`, this allocator turns off transparent huge pages, a Linux speed feature, for its memory: with them, memory
-  use can grow again by itself after a burst. This matters where `/sys/kernel/mm/transparent_hugepage/enabled` shows
-  `[always]`: buffers can be slower there, most of all in a burst right after memory was freed.
+- With `mmap`, this allocator turns off transparent huge pages, a Linux speed feature, for its memory blocks: with
+  them, memory use can grow again by itself after a burst. This matters where
+  `/sys/kernel/mm/transparent_hugepage/enabled` shows `[always]`: buffers can be slower there, most of all in a burst
+  right after memory was freed.
 
 Many design ideas come from [mimalloc](https://www.microsoft.com/en-us/research/publication/mimalloc-free-list-sharding-in-action/).
