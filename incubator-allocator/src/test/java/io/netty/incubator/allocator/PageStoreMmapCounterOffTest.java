@@ -35,7 +35,7 @@ final class PageStoreMmapCounterOffTest {
     void mappedWithTheCounterOffAndTheJdkLimitBelowTheRequest() {
         assumeTrue(Boolean.getBoolean("pagestore.test.mmapCounterOff"), "not a counter-off mmap execution");
         assertEquals(-1L, PlatformDependent.usedDirectMemory(), "Netty's direct memory counter is on");
-        assertTrue(PageStoreConfig.MMAP, "the execution does not opt in to mmap regions");
+        assertTrue(PageStoreConfig.MMAP, "mmap regions are off in this execution");
         assertTrue(LinuxMmapLinker.isAvailable(), "the execution does not link mmap(2)");
         assertTrue(PlatformDependent.maxDirectMemory() < REQUEST, "the JDK's limit does not refuse the request");
     }

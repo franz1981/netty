@@ -87,11 +87,11 @@ public final class AdaptiveByteBufAllocator extends AbstractByteBufAllocator
                 heapConfig, ticker, purgeExecutor);
     }
 
-    /** mmap regions if asked for and libc can be bound (Java 23+, Linux, native access); else {@code null}. */
+    /** mmap regions unless turned off, where {@link LinuxMmapLinker} is available; else {@code null}. */
     private static Function<AdaptiveByteBufAllocator, MmapRegionSource> defaultMmapSource() {
         if (!PageStoreConfig.MMAP) {
             logger.debug("Direct regions: one segment each from malloc, "
-                    + "-Dio.netty.allocator.pagestore.mmap is not true");
+                    + "-Dio.netty.allocator.pagestore.mmap is false");
         } else if (PageStoreConfig.SEGMENT_REGION_SIZE_BYTES <= 0) {
             logger.debug("Direct regions: one segment each from malloc, "
                     + "-Dio.netty.allocator.pagestore.segmentRegionSize is 0");

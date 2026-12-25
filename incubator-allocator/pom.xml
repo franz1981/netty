@@ -31,7 +31,7 @@
   <properties>
     <javaModuleName>io.netty.incubator.allocator</javaModuleName>
     <!-- The classes of the whole-module executions; the focused ones name their own. -->
-    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreEventLoopSuspensionTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrBufferEventTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapOptInTest.java, **/PageStoreLoopCleanupTest.java, **/PageStorePurgeTaskTest.java, **/PageStoreAfterUnlockTest.java</pagestore.tests.common>
+    <pagestore.tests.common>**/AdaptiveByteBufAllocatorTest.java, **/PageStoreAccountingTest.java, **/PageStoreBufferIntegrityTest.java, **/PageStoreCrossThreadTest.java, **/PageStoreEventLoopSuspensionTest.java, **/PageStoreIndexOfTest.java, **/PageStoreJfrBufferEventTest.java, **/PageStoreJfrEventShapeTest.java, **/PageStoreJfrTest.java, **/PageStoreMmapTest.java, **/PageStoreLoopCleanupTest.java, **/PageStorePurgeTaskTest.java, **/PageStoreAfterUnlockTest.java</pagestore.tests.common>
     <pagestore.tests.direct>**/PageStoreBigEndianDirectByteBufTest.java, **/PageStoreLittleEndianDirectByteBufTest.java</pagestore.tests.direct>
     <pagestore.tests.heap>**/PageStoreBigEndianHeapByteBufTest.java, **/PageStoreLittleEndianHeapByteBufTest.java</pagestore.tests.heap>
     <!-- Ends a forked JVM that hangs, such as one stuck in a deadlock the tests are there to find. -->
@@ -120,7 +120,8 @@
           <plugin>
             <artifactId>maven-surefire-plugin</artifactId>
             <executions>
-              <!-- The default execution does not link mmap(2): these two do, with Unsafe off and on. -->
+              <!-- The default execution does not link mmap(2): these two do, with Unsafe off and on. The long
+                   purgeDelay keeps the timer from freeing memory that a test expects to be held. -->
               <execution>
                 <id>test-mmap</id>
                 <goals>
@@ -132,8 +133,8 @@
                   </includes>
                   <systemPropertyVariables>
                     <io.netty.allocator.pagestore.lowMemory>false</io.netty.allocator.pagestore.lowMemory>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                     <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                    <io.netty.allocator.pagestore.purgeDelay>600000</io.netty.allocator.pagestore.purgeDelay>
                   </systemPropertyVariables>
                   <!-- Give native access to unnamed modules, which will be the case with how the tests are run. -->
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
@@ -150,41 +151,41 @@
                   </includes>
                   <systemPropertyVariables>
                     <io.netty.allocator.pagestore.lowMemory>false</io.netty.allocator.pagestore.lowMemory>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                     <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                    <io.netty.allocator.pagestore.purgeDelay>600000</io.netty.allocator.pagestore.purgeDelay>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow</argLine>
                 </configuration>
               </execution>
-              <!-- Native access but not -Dio.netty.allocator.pagestore.mmap: the default, where direct regions are
-                   malloc'd segments although mmap(2) could be linked. -->
+              <!-- Native access, but -Dio.netty.allocator.pagestore.mmap=false: direct regions are malloc'd segments
+                   although mmap(2) could be linked. -->
               <execution>
                 <id>test-mmap-off</id>
                 <goals>
                   <goal>test</goal>
                 </goals>
                 <configuration>
-                  <test>PageStoreMmapOptInTest</test>
+                  <test>PageStoreMmapTest</test>
                   <!-- A -Dio.netty.allocator.pagestore.mmap=true on the command line must not turn its off-case into
                        a skip. -->
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
+                    <io.netty.allocator.pagestore.mmap>false</io.netty.allocator.pagestore.mmap>
                     <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
                 </configuration>
               </execution>
-              <!-- mmap opted in with no regions: they are malloc'd segments all the same. -->
+              <!-- mmap by default but with no regions: they are malloc'd segments all the same. -->
               <execution>
                 <id>test-mmap-region-zero</id>
                 <goals>
                   <goal>test</goal>
                 </goals>
                 <configuration>
-                  <test>PageStoreMmapOptInTest</test>
+                  <test>PageStoreMmapTest</test>
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                     <io.netty.allocator.pagestore.segmentRegionSize>0</io.netty.allocator.pagestore.segmentRegionSize>
                     <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
                   </systemPropertyVariables>
@@ -199,14 +200,14 @@
                 </goals>
                 <configuration>
                   <includes>
-                    <include>${pagestore.tests.lowMemory}, **/PageStoreBufferIntegrityTest.java, **/PageStoreMmapOptInTest.java</include>
+                    <include>${pagestore.tests.lowMemory}, **/PageStoreBufferIntegrityTest.java, **/PageStoreMmapTest.java</include>
                   </includes>
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
                     <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                     <pagestore.test.lowMemoryExecution>true</pagestore.test.lowMemoryExecution>
                     <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                    <io.netty.allocator.pagestore.purgeDelay>600000</io.netty.allocator.pagestore.purgeDelay>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
                 </configuration>
@@ -219,15 +220,15 @@
                 </goals>
                 <configuration>
                   <includes>
-                    <include>${pagestore.tests.lowMemory}, **/PageStoreBufferIntegrityTest.java, **/PageStoreMmapOptInTest.java</include>
+                    <include>${pagestore.tests.lowMemory}, **/PageStoreBufferIntegrityTest.java, **/PageStoreMmapTest.java</include>
                   </includes>
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
                     <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
                     <io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory>false</io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                     <pagestore.test.lowMemoryExecution>true</pagestore.test.lowMemoryExecution>
                     <pagestore.test.nativeAccess>true</pagestore.test.nativeAccess>
+                    <io.netty.allocator.pagestore.purgeDelay>600000</io.netty.allocator.pagestore.purgeDelay>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
                 </configuration>
@@ -239,9 +240,6 @@
                 </goals>
                 <configuration>
                   <test>DirectMemoryChargeTest</test>
-                  <systemPropertyVariables>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
-                  </systemPropertyVariables>
                   <!-- Give native access to unnamed modules, which will be the case with how the tests are run. -->
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
                 </configuration>
@@ -256,7 +254,6 @@
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
                     <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
                 </configuration>
@@ -272,7 +269,6 @@
                   <systemPropertyVariables>
                     <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
                     <io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory>false</io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
                 </configuration>
@@ -303,7 +299,6 @@
                   <test>PageStoreFinalizerTest</test>
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                     <pagestore.test.finalizerExecution>true</pagestore.test.finalizerExecution>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny</argLine>
@@ -318,7 +313,6 @@
                   <test>PageStoreMmapCounterOffTest</test>
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                     <pagestore.test.mmapCounterOff>true</pagestore.test.mmapCounterOff>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=allow -Dio.netty.maxDirectMemory=0 -XX:MaxDirectMemorySize=16m</argLine>
@@ -334,7 +328,6 @@
                   <promoteUserPropertiesToSystemProperties>false</promoteUserPropertiesToSystemProperties>
                   <systemPropertyVariables>
                     <io.netty.allocator.pagestore.lowMemory>true</io.netty.allocator.pagestore.lowMemory>
-                    <io.netty.allocator.pagestore.mmap>true</io.netty.allocator.pagestore.mmap>
                     <pagestore.test.mmapCounterOff>true</pagestore.test.mmapCounterOff>
                   </systemPropertyVariables>
                   <argLine>${argLine.common} ${argLine.printGC} ${argLine.leak} ${argLine.coverage} ${argLine.jni} ${argLine.java9} ${argLine.javaProperties} --enable-native-access=ALL-UNNAMED --sun-misc-unsafe-memory-access=deny -Dio.netty.maxDirectMemory=0 -XX:MaxDirectMemorySize=16m</argLine>
@@ -509,7 +502,7 @@
                 <io.netty.allocator.pagestore.segmentRegionSize>2147483647</io.netty.allocator.pagestore.segmentRegionSize>
                 <io.netty.allocator.pagestore.heapSegmentSize>2147483647</io.netty.allocator.pagestore.heapSegmentSize>
                 <io.netty.allocator.pagestore.purgeDelay>100000000</io.netty.allocator.pagestore.purgeDelay>
-                <io.netty.allocator.pagestore.purgeWhenIdle>true</io.netty.allocator.pagestore.purgeWhenIdle>
+                <io.netty.allocator.pagestore.purgeWhenIdle>false</io.netty.allocator.pagestore.purgeWhenIdle>
                 <pagestore.test.expect.segmentSize>4194304</pagestore.test.expect.segmentSize>
                 <pagestore.test.expect.segmentRegionSize>268435456</pagestore.test.expect.segmentRegionSize>
                 <pagestore.test.expect.heapSegmentSize>4194304</pagestore.test.expect.heapSegmentSize>

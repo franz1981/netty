@@ -33,8 +33,8 @@ final class PageStoreConfig {
             "io.netty.allocator.pagestore.segmentSize",
             AdaptivePoolingAllocator.IS_LOW_MEM ? 2 * 1024 * 1024 : MAX_SEGMENT_SIZE_BYTES));
     private static final int SEGMENT_SIZE_UNIT_BYTES = 2 * 1024 * 1024;
-    /** {@code io.netty.allocator.pagestore.mmap}: take direct memory from {@code mmap(2)}; default false. */
-    static final boolean MMAP = SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.mmap", false);
+    /** {@code io.netty.allocator.pagestore.mmap}: direct memory from {@code mmap(2)} where it works; default true. */
+    static final boolean MMAP = SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.mmap", true);
     /** {@code io.netty.allocator.pagestore.segmentRegionSize}: size of the {@code mmap} regions; 0: {@code malloc}. */
     static final int SEGMENT_REGION_SIZE_BYTES = clampRegionSize(SystemPropertyUtil.getInt(
             "io.netty.allocator.pagestore.segmentRegionSize", defaultRegionSize(SEGMENT_SIZE_BYTES)));
@@ -48,9 +48,9 @@ final class PageStoreConfig {
      */
     private static final long IDLE_DELAY_NANOS = TimeUnit.MILLISECONDS.toNanos(PURGE_DELAY_MILLIS) / 4;
 
-    /** {@code io.netty.allocator.pagestore.purgeWhenIdle}: a task per store on the global executor; default false. */
+    /** {@code io.netty.allocator.pagestore.purgeWhenIdle}: a task per store on the global executor; default true. */
     static final boolean PURGE_WHEN_IDLE =
-            SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.purgeWhenIdle", false);
+            SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.purgeWhenIdle", true);
 
     /** The fewest slices of a heap allocator's segment: one buffer of the largest size class takes 3. */
     private static final int MIN_HEAP_SEGMENT_SLICES = 3;

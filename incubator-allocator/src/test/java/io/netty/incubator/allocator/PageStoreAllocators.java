@@ -125,7 +125,7 @@ final class PageStoreAllocators {
         }
     }
 
-    /** The mapped regions where the JVM links mmap(2) and the property asks for them, else one-segment regions. */
+    /** The mapped regions where mmap(2) works and the property allows them, else one-segment regions. */
     static Function<AdaptiveByteBufAllocator, MmapRegionSource> mmapWhereLinked() {
         if (!PageStoreConfig.MMAP || !LinuxMmapLinker.isAvailable()) {
             return null;
@@ -148,8 +148,8 @@ final class PageStoreAllocators {
     /**
      * Whether a direct {@link AdaptiveByteBufAllocator} cuts its segments from {@code mmap} regions, and so counts
      * their slices as they are committed rather than a region whole: it does where
-     * {@code -Dio.netty.allocator.pagestore.mmap} is set, the defaults have regions and they can be mapped (see its
-     * constructor).
+     * {@code -Dio.netty.allocator.pagestore.mmap} is not false, the defaults have regions and they can be mapped
+     * (see its constructor).
      */
     static boolean directRegionsAreMapped() {
         return PageStoreConfig.MMAP && PageStoreConfig.directDefaults().regionSize > 0

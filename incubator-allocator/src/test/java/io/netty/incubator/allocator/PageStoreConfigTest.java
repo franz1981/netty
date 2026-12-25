@@ -58,13 +58,13 @@ final class PageStoreConfigTest {
                 PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES);
     }
 
-    /** The public constructor follows the property: the global executor was started if and only if it is set. */
+    /** The public constructor follows the property: the global executor was started unless it is false. */
     @Test
     void thePurgeWhenIdlePropertyIsFollowed() {
         closer.add(new AdaptiveByteBufAllocator()).directBuffer(1024).release();
         // throws IllegalStateException if its thread was never started
         Executable started = () -> GlobalEventExecutor.INSTANCE.awaitInactivity(1, TimeUnit.MILLISECONDS);
-        if (Boolean.getBoolean("io.netty.allocator.pagestore.purgeWhenIdle")) {
+        if (!"false".equals(System.getProperty("io.netty.allocator.pagestore.purgeWhenIdle"))) {
             assertDoesNotThrow(started);
         } else {
             assertThrows(IllegalStateException.class, started);

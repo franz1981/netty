@@ -34,8 +34,8 @@ import java.nio.file.Paths;
 
 import static io.netty.incubator.allocator.PageStoreAllocators.allocateOrFail;
 import static io.netty.incubator.allocator.PageStoreAllocators.newAllocator;
-import static io.netty.incubator.allocator.PageStoreMmapOptInTest.SMAPS;
-import static io.netty.incubator.allocator.PageStoreMmapOptInTest.everyMappingHas;
+import static io.netty.incubator.allocator.PageStoreMmapTest.SMAPS;
+import static io.netty.incubator.allocator.PageStoreMmapTest.everyMappingHas;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;

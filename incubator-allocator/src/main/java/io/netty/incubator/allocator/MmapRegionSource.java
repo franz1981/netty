@@ -20,6 +20,7 @@ import io.netty.buffer.ByteBufAllocator;
 import io.netty.util.internal.CleanableDirectBuffer;
 import io.netty.util.internal.PlatformDependent;
 import io.netty.util.internal.SystemPropertyUtil;
+import io.netty.util.internal.logging.InternalLogLevel;
 import io.netty.util.internal.logging.InternalLogger;
 import io.netty.util.internal.logging.InternalLoggerFactory;
 
@@ -42,7 +43,10 @@ class MmapRegionSource {
         this.allocator = allocator;
     }
 
-    /** Once per JVM, a warning only: before Linux 6.17 {@code MADV_DONTNEED} read-locks the whole {@code mmap_lock}. */
+    /**
+     * Once per JVM, a warning only if the user set the property: before Linux 6.17 {@code MADV_DONTNEED} read-locks
+     * the whole {@code mmap_lock}.
+     */
     static void warnIfKernelPredates617() {
         if (!KERNEL_CHECKED.compareAndSet(false, true)) {
             return;
@@ -61,10 +65,12 @@ class MmapRegionSource {
             int major = Integer.parseInt(parts[0]);
             int minor = Integer.parseInt(parts[1]);
             if (major < 6 || major == 6 && minor < 17) {
-                logger.warn("Linux kernel {} predates 6.17: madvise(MADV_DONTNEED) on page-store mmap regions "
+                InternalLogLevel level = SystemPropertyUtil.contains("io.netty.allocator.pagestore.mmap")
+                        ? InternalLogLevel.WARN : InternalLogLevel.DEBUG;
+                logger.log(level, "Linux kernel {} predates 6.17: madvise(MADV_DONTNEED) on page-store mmap regions "
                         + "(io.netty.allocator.pagestore.mmap) holds the process-wide mmap_lock, so other "
                         + "threads' mmap/munmap wait while it runs. Use Linux 6.17 or later, or a distribution "
-                        + "kernel with that change backported, else leave the property unset.", release);
+                        + "kernel with that change backported, else set the property to false.", release);
             }
         } catch (NumberFormatException e) {
             logger.debug("Cannot parse kernel version '{}'", release);

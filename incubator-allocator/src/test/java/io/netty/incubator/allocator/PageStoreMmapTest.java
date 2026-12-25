@@ -45,10 +45,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * The public constructor without the mmap property, with it, and with it but no regions: one execution each.
+ * The public constructor by default, with the mmap property false, and with no regions, in separate executions.
  * Also: mapped regions refuse huge pages.
  */
-public class PageStoreMmapOptInTest {
+public class PageStoreMmapTest {
     @RegisterExtension
     final AllocatorCloser closer = new AllocatorCloser();
 
@@ -61,9 +61,9 @@ public class PageStoreMmapOptInTest {
     /** A region is then one segment, so a direct buffer above one has no run to take: freed with its release. */
     @Test
     void withoutMappedRegionsABufferAboveASegmentIsFreedWithItsRelease() {
-        assumeTrue(!PageStoreConfig.MMAP || PageStoreConfig.SEGMENT_REGION_SIZE_BYTES == 0,
-                "this execution has mapped regions");
-        if (!PageStoreConfig.MMAP && NATIVE_ACCESS) {
+        boolean turnedOff = "false".equals(System.getProperty("io.netty.allocator.pagestore.mmap"));
+        assumeTrue(turnedOff || !directRegionsAreMapped(), "this execution has mapped regions");
+        if (turnedOff && NATIVE_ACCESS) {
             assertTrue(LinuxMmapLinker.isAvailable(), "this execution has native access: mmap(2) would link");
         }
         AdaptiveByteBufAllocator allocator = closer.add(new AdaptiveByteBufAllocator(true, false));
