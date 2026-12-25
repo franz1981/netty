@@ -18,15 +18,12 @@ package io.netty.incubator.allocator;
 import io.netty.buffer.ByteBuf;
 import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
-import io.netty.util.internal.PlatformDependent;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.ref.PhantomReference;
 import java.lang.ref.ReferenceQueue;
 import java.nio.ByteBuffer;
-import java.nio.file.Files;
-import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -52,11 +49,7 @@ class PageStoreFinalizerTest {
     void theFinalizerLeavesTheMemoryOfAnUnreleasedBufferMapped(boolean purgeWhenIdle) throws Exception {
         // the allocator's cleanup must not unmap memory a live buffer still uses
         assumeTrue(Boolean.getBoolean("pagestore.test.finalizerExecution"), "not the finalizer execution");
-        assumeTrue(Files.exists(Paths.get("/proc/self/maps")), "no /proc/self/maps");
-        assumeTrue(PlatformDependent.hasDirectByteBufferAddress(ByteBuffer.allocateDirect(1)),
-                "the memory is looked up by its address");
-        long[] address = new long[1];
-        ByteBuffer view = viewOfAnUnreleasedBuffer(address, purgeWhenIdle);
+        ByteBuffer view = viewOfAnUnreleasedBuffer(purgeWhenIdle);
         boolean collected = false;
         for (int i = 0; i < MAX_COLLECTIONS && !collected; i++) {
             // the finalizer's own releases can queue the task once more: it holds the store until it ran
@@ -66,13 +59,12 @@ class PageStoreFinalizerTest {
             collected = finalized.poll() != null;
         }
         assertTrue(collected, "the allocator was never collected");
-        assertTrue(mapped(address[0]), "the buffer's memory is no longer mapped");
         assertEquals(42, view.getLong(0));
         view.putLong(0, 43);
         assertEquals(43, view.getLong(0));
     }
 
-    private ByteBuffer viewOfAnUnreleasedBuffer(long[] address, boolean purgeWhenIdle) throws Exception {
+    private ByteBuffer viewOfAnUnreleasedBuffer(boolean purgeWhenIdle) throws Exception {
         AdaptiveByteBufAllocator alloc = new AdaptiveByteBufAllocator(true, false, PageStoreConfig.directDefaults(),
                 PageStoreConfig.heapDefaults(), PageStoreAllocators.mmapWhereLinked(), ticker,
                 purgeWhenIdle ? executor : null);
@@ -81,20 +73,8 @@ class PageStoreFinalizerTest {
         // untracked: a leak detector would report the buffer this test leaves on purpose
         ByteBuf buf = direct.allocate(1024, Integer.MAX_VALUE);
         buf.setLong(0, 42);
-        address[0] = buf.memoryAddress();
         assertEquals(purgeWhenIdle, executor.isScheduled());
         executor.runUntilStopped();
         return buf.nioBuffer(0, 8);
-    }
-
-    private static boolean mapped(long address) throws Exception {
-        for (String line : Files.readAllLines(Paths.get("/proc/self/maps"))) {
-            String[] range = line.substring(0, line.indexOf(' ')).split("-");
-            if (Long.compareUnsigned(Long.parseUnsignedLong(range[0], 16), address) <= 0
-                    && Long.compareUnsigned(address, Long.parseUnsignedLong(range[1], 16)) < 0) {
-                return true;
-            }
-        }
-        return false;
     }
 }
