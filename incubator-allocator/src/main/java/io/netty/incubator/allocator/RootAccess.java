@@ -15,6 +15,8 @@
  */
 package io.netty.incubator.allocator;
 
+import java.nio.ByteBuffer;
+
 /** The root buffer's protected accessors, reachable from this package. No bounds or accessibility check. */
 interface RootAccess {
     byte _getByte(int index);
@@ -35,6 +37,12 @@ interface RootAccess {
     void _setIntLE(int index, int value);
     void _setLong(int index, long value);
     void _setLongLE(int index, long value);
+
+    /**
+     * The root's memory, index 0 to capacity; {@code null} once released. All buffers of the root share this object:
+     * absolute get and put only, never change its position, limit or mark. It is made once, so a root is never resized.
+     */
+    ByteBuffer absoluteBuffer();
 
     /** Address of the root's first byte, fixed when the root is made; 0 for a heap root. */
     long address();

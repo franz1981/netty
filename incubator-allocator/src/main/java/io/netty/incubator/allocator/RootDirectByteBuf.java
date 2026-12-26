@@ -19,11 +19,14 @@ import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.UnpooledDirectByteBuf;
 import io.netty.util.internal.CleanableDirectBuffer;
 
+import java.nio.ByteBuffer;
+
 /** See {@link RootAccess}. */
 final class RootDirectByteBuf extends UnpooledDirectByteBuf implements RootAccess {
 
     private CleanableDirectBuffer memory;
     private final long address;
+    private ByteBuffer absoluteBuffer;
 
     /**
      * Over {@code memory}, which is cleaned once, when this buffer is released. {@code maxCapacity} is what
@@ -32,6 +35,7 @@ final class RootDirectByteBuf extends UnpooledDirectByteBuf implements RootAcces
     RootDirectByteBuf(ByteBufAllocator alloc, CleanableDirectBuffer memory, int maxCapacity) {
         super(alloc, memory.buffer(), maxCapacity);
         this.memory = memory;
+        absoluteBuffer = memory.buffer();
         address = PageStoreBufUtil.addressOf(memory);
         // the wrapping constructor leaves the writer index at the capacity
         clear();
@@ -128,6 +132,11 @@ final class RootDirectByteBuf extends UnpooledDirectByteBuf implements RootAcces
     }
 
     @Override
+    public ByteBuffer absoluteBuffer() {
+        return absoluteBuffer;
+    }
+
+    @Override
     public long address() {
         return address;
     }
@@ -150,6 +159,7 @@ final class RootDirectByteBuf extends UnpooledDirectByteBuf implements RootAcces
     protected void deallocate() {
         CleanableDirectBuffer memory = this.memory;
         this.memory = null;
+        absoluteBuffer = null;
         try {
             super.deallocate();
         } finally {

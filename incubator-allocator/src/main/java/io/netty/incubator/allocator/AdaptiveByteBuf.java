@@ -19,7 +19,6 @@ import io.netty.buffer.AbstractByteBuf;
 import io.netty.buffer.AbstractReferenceCountedByteBuf;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
-import io.netty.buffer.internal.CustomAllocatorAccess;
 import io.netty.incubator.allocator.AdaptivePoolingAllocator.Chunk;
 import io.netty.util.ByteProcessor;
 import io.netty.util.IllegalReferenceCountException;
@@ -36,8 +35,6 @@ import java.nio.channels.GatheringByteChannel;
 import java.nio.channels.ScatteringByteChannel;
 
 final class AdaptiveByteBuf extends AbstractReferenceCountedByteBuf {
-
-    private static final CustomAllocatorAccess ACCESS = CustomAllocatorAccess.get();
 
     /** The pool this object goes back to: the heap's whose chunk holds it; {@code null} for a fallback buffer. */
     AdaptivePoolingAllocator.BufferPool pool;
@@ -375,7 +372,7 @@ final class AdaptiveByteBuf extends AbstractReferenceCountedByteBuf {
     public ByteBuf setBytes(int index, byte[] src, int srcIndex, int length) {
         checkIndex(index, length);
         if (tmpNioBuf == null && PlatformDependent.javaVersion() >= 13) {
-            ByteBuffer dstBuffer = ACCESS.internalNioBuffer(rootParent());
+            ByteBuffer dstBuffer = root().absoluteBuffer();
             PlatformDependent.absolutePut(dstBuffer, idx(index), src, srcIndex, length);
         } else {
             ByteBuffer tmp = (ByteBuffer) internalNioBuffer().position(index);
@@ -390,8 +387,8 @@ final class AdaptiveByteBuf extends AbstractReferenceCountedByteBuf {
         if (src instanceof AdaptiveByteBuf && PlatformDependent.javaVersion() >= 16) {
             AdaptiveByteBuf srcBuf = (AdaptiveByteBuf) src;
             srcBuf.checkIndex(srcIndex, length);
-            ByteBuffer dstBuffer = ACCESS.internalNioBuffer(rootParent());
-            ByteBuffer srcBuffer = ACCESS.internalNioBuffer(srcBuf.rootParent());
+            ByteBuffer dstBuffer = root().absoluteBuffer();
+            ByteBuffer srcBuffer = srcBuf.root().absoluteBuffer();
             PlatformDependent.absolutePut(dstBuffer, idx(index), srcBuffer, srcBuf.idx(srcIndex), length);
         } else {
             ByteBuffer tmp = internalNioBuffer();

@@ -18,11 +18,16 @@ package io.netty.incubator.allocator;
 import io.netty.buffer.ByteBufAllocator;
 import io.netty.buffer.UnpooledHeapByteBuf;
 
+import java.nio.ByteBuffer;
+
 /** See {@link RootAccess}. */
 final class RootHeapByteBuf extends UnpooledHeapByteBuf implements RootAccess {
 
+    private ByteBuffer absoluteBuffer;
+
     RootHeapByteBuf(ByteBufAllocator alloc, int initialCapacity, int maxCapacity) {
         super(alloc, initialCapacity, maxCapacity);
+        absoluteBuffer = ByteBuffer.wrap(array());
     }
 
     @Override
@@ -116,7 +121,18 @@ final class RootHeapByteBuf extends UnpooledHeapByteBuf implements RootAccess {
     }
 
     @Override
+    public ByteBuffer absoluteBuffer() {
+        return absoluteBuffer;
+    }
+
+    @Override
     public long address() {
         return 0;
+    }
+
+    @Override
+    protected void deallocate() {
+        absoluteBuffer = null;
+        super.deallocate();
     }
 }
