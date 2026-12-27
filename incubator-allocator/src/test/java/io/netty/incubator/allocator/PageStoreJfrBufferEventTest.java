@@ -79,7 +79,7 @@ class PageStoreJfrBufferEventTest {
                 // Low-memory mode pools the small size classes only; mapped regions serve the largest sizes as spans.
                 boolean pooled = !AdaptivePoolingAllocator.IS_LOW_MEM || size <= 16896 || spans && size > 256 * 1024;
                 assertEquals(pooled, event.getBoolean("chunkPooled"), "size " + size);
-                assertEquals(pooled && fastThreadLocal && AdaptivePoolingAllocator.THREAD_LOCAL_HEAPS,
+                assertEquals(pooled && fastThreadLocal && PageStoreAllocators.THREAD_LOCAL_HEAPS,
                         event.getBoolean("chunkThreadLocal"), "size " + size);
             }
             Collections.sort(allocated);

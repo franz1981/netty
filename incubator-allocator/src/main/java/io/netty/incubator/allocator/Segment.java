@@ -37,7 +37,7 @@ final class Segment {
     final long rootAddress;
     final int base;
     final int sliceSize;
-    final int sliceShift;
+    private final int sliceShift;
     final int slices;
     final long allFree;
     /** Bit {@code i} set when slice {@code i} is free. Changed only by CAS. */

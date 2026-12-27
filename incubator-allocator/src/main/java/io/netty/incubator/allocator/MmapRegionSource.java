@@ -135,7 +135,7 @@ class MmapRegionSource {
 
     private final class Mapping implements CleanableDirectBuffer {
         private final ByteBuffer buffer;
-        final long address;
+        private final long address;
         private final boolean charged;
 
         Mapping(ByteBuffer buffer, long address, boolean charged) {

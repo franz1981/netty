@@ -20,6 +20,7 @@ import io.netty.util.concurrent.MockTicker;
 import io.netty.util.concurrent.Ticker;
 import io.netty.util.internal.OutOfDirectMemoryError;
 import io.netty.util.internal.PlatformDependent;
+import io.netty.util.internal.SystemPropertyUtil;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
@@ -28,7 +29,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 import static io.netty.incubator.allocator.PageStoreConfig.SEGMENT_REGION_SIZE_BYTES;
-import static io.netty.incubator.allocator.PageStoreConfig.SEGMENT_SIZE_BYTES;
 import static io.netty.incubator.allocator.PageStoreConfig.SLICE_SIZE_BYTES;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -47,26 +47,30 @@ final class PageStoreAllocators {
     private static final long QUIET_NANOS = 24 * IDLE_DELAY_NANOS;
     /** How many buffers of {@link #POOLED_BUFFER_SIZE} one step of {@link #pooledBuffers} takes and releases. */
     private static final int POOLED_BUFFERS_PER_STEP = 256;
+    private static final int LOW_MEM_LARGEST_SIZE_CLASS = 16896;
+    static final boolean THREAD_LOCAL_HEAPS = !AdaptivePoolingAllocator.IS_LOW_MEM || !SystemPropertyUtil.getBoolean(
+            "io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory", true);
+    private static final int SEGMENT_SIZE = PageStoreConfig.directDefaults().segmentSize;
     /** A size class with longer chunks than 1 KiB's: 16896 bytes in low-memory mode, which pools nothing larger. */
     static final int POOLED_BUFFER_SIZE =
-            AdaptivePoolingAllocator.IS_LOW_MEM ? AdaptivePoolingAllocator.LOW_MEM_MAX_SIZE_CLASS : 100_000;
+            AdaptivePoolingAllocator.IS_LOW_MEM ? LOW_MEM_LARGEST_SIZE_CLASS : 100_000;
 
     /** The segment and region sizes of the direct allocator; the heap one has the same segment size in each. */
     enum Geometry {
         /** The sizes the system properties give. */
-        DEFAULTS(SEGMENT_SIZE_BYTES, SEGMENT_REGION_SIZE_BYTES),
+        DEFAULTS(SEGMENT_SIZE, SEGMENT_REGION_SIZE_BYTES),
         /** The smallest segment size. */
-        TWO_MIB_SEGMENTS(2 * 1024 * 1024, PageStoreConfig.defaultRegionSize(2 * 1024 * 1024)),
+        TWO_MIB_SEGMENTS(2 * 1024 * 1024, 128 * 1024 * 1024),
         /** Regions of 2 segments, the fewest the property gives: a second region is soon needed. */
-        SMALL_REGIONS(SEGMENT_SIZE_BYTES, 2 * SEGMENT_SIZE_BYTES),
-        FOUR_SEGMENT_REGIONS(SEGMENT_SIZE_BYTES, 4 * SEGMENT_SIZE_BYTES);
+        SMALL_REGIONS(SEGMENT_SIZE, 2 * SEGMENT_SIZE),
+        FOUR_SEGMENT_REGIONS(SEGMENT_SIZE, 4 * SEGMENT_SIZE);
 
         final PageStoreConfig direct;
         final PageStoreConfig heap;
 
         Geometry(int directSegment, int directRegion) {
             direct = new PageStoreConfig(directSegment, IDLE_DELAY_NANOS, directRegion);
-            heap = new PageStoreConfig(PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES, IDLE_DELAY_NANOS, 0);
+            heap = new PageStoreConfig(PageStoreConfig.heapDefaults().segmentSize, IDLE_DELAY_NANOS, 0);
         }
     }
 
@@ -106,9 +110,9 @@ final class PageStoreAllocators {
     /** The public allocator's configuration with heap segments of three slices and the least direct segments. */
     static AdaptiveByteBufAllocator withSmallSegments() {
         int heapSegment = 3 * SLICE_SIZE_BYTES;
-        int directSegment = PageStoreConfig.clampSegmentSize(0);
+        int directSegment = 2 * 1024 * 1024;
         PageStoreConfig direct = new PageStoreConfig(directSegment, PageStoreConfig.directDefaults().idleDelayNanos,
-                PageStoreConfig.defaultRegionSize(directSegment));
+                128 * 1024 * 1024);
         PageStoreConfig heap = new PageStoreConfig(heapSegment, PageStoreConfig.heapDefaults().idleDelayNanos, 0);
         return new AdaptiveByteBufAllocator(!PlatformDependent.isExplicitNoPreferDirect(), false, direct, heap,
                 mmapWhereLinked(), Ticker.systemTicker(), null);
@@ -221,7 +225,7 @@ final class PageStoreAllocators {
      * skips.
      */
     static boolean pooled(int size) {
-        return !AdaptivePoolingAllocator.IS_LOW_MEM || size <= AdaptivePoolingAllocator.LOW_MEM_MAX_SIZE_CLASS;
+        return !AdaptivePoolingAllocator.IS_LOW_MEM || size <= LOW_MEM_LARGEST_SIZE_CLASS;
     }
 
     /** The tests of buffers a heap pools outside low-memory mode only: spans, whole segments, large classes. */
@@ -231,7 +235,7 @@ final class PageStoreAllocators {
 
     /** The tests that need the heap of the calling thread: none in low-memory mode unless the property keeps them. */
     static void assumeThreadLocalHeaps() {
-        assumeTrue(AdaptivePoolingAllocator.THREAD_LOCAL_HEAPS, "no thread-local heaps in this mode");
+        assumeTrue(THREAD_LOCAL_HEAPS, "no thread-local heaps in this mode");
     }
 
     /** Skips where Netty counts no direct memory for a buffer: the counter is off, or Netty cannot free the buffer. */

@@ -48,11 +48,11 @@ final class PageStoreConfigTest {
     @Test
     void sizePropertiesAreRoundedAndClamped() {
         assertEquals(Integer.getInteger("pagestore.test.expect.segmentSize").intValue(),
-                PageStoreConfig.SEGMENT_SIZE_BYTES);
+                PageStoreConfig.directDefaults().segmentSize);
         assertEquals(Integer.getInteger("pagestore.test.expect.segmentRegionSize").intValue(),
                 PageStoreConfig.SEGMENT_REGION_SIZE_BYTES);
         assertEquals(Integer.getInteger("pagestore.test.expect.heapSegmentSize").intValue(),
-                PageStoreConfig.HEAP_SEGMENT_SIZE_BYTES);
+                PageStoreConfig.heapDefaults().segmentSize);
     }
 
     /** The public constructor follows the property: the purge thread was started unless it is false. */
@@ -77,7 +77,7 @@ final class PageStoreConfigTest {
         long delay = TimeUnit.MILLISECONDS.toNanos(Long.getLong("pagestore.test.expect.purgeDelayMillis"));
         assertEquals(delay / 4, PageStoreConfig.directDefaults().idleDelayNanos);
         assertEquals(delay / 4, PageStoreConfig.heapDefaults().idleDelayNanos);
-        int segment = PageStoreConfig.SEGMENT_SIZE_BYTES;
+        int segment = PageStoreConfig.directDefaults().segmentSize;
         assumePooled(segment);
         AdaptiveByteBufAllocator alloc = closer.add(new AdaptiveByteBufAllocator(true, true,
                 PageStoreConfig.directDefaults(), PageStoreConfig.heapDefaults(), null, ticker, null));

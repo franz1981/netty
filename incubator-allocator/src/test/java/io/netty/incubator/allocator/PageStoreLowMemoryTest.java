@@ -37,8 +37,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /** Low-memory mode is read when the class loads: these run in the test-low-memory executions only. */
 class PageStoreLowMemoryTest {
-    private static final int SEGMENT = PageStoreConfig.SEGMENT_SIZE_BYTES;
-    /** The sizes the README gives for low-memory mode: the largest pooled size class, and the span threshold. */
+    private static final int SEGMENT = PageStoreConfig.directDefaults().segmentSize;
+    /** The sizes for low-memory mode: the largest pooled size class, and the span threshold. */
     private static final int LARGEST_SIZE_CLASS = 16896;
     private static final int SPAN_THRESHOLD = 256 * 1024;
 
@@ -51,9 +51,6 @@ class PageStoreLowMemoryTest {
         assumeTrue(Boolean.getBoolean("pagestore.test.lowMemoryExecution"),
                 "runs in the test-low-memory executions only");
         assertTrue(AdaptivePoolingAllocator.IS_LOW_MEM, "the execution sets io.netty.allocator.pagestore.lowMemory");
-        assertEquals("false".equals(System.getProperty(
-                "io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory")),
-                AdaptivePoolingAllocator.THREAD_LOCAL_HEAPS, "the property was ignored: other tests skip then");
     }
 
     /** Above the size classes, up to the largest a heap pools, a buffer is its own, freed with its release. */

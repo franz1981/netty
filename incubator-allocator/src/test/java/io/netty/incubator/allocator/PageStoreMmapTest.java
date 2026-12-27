@@ -47,7 +47,7 @@ public class PageStoreMmapTest {
             assertTrue(LinuxMmapLinker.isAvailable(), "this execution has native access: mmap(2) would link");
         }
         AdaptiveByteBufAllocator allocator = closer.add(new AdaptiveByteBufAllocator(true, false));
-        int size = PageStoreConfig.SEGMENT_SIZE_BYTES + 1;
+        int size = PageStoreConfig.directDefaults().segmentSize + 1;
         ByteBuf buf = allocator.directBuffer(size);
         assertTrue(allocator.usedDirectMemory() >= size);
         buf.release();
@@ -64,7 +64,7 @@ public class PageStoreMmapTest {
         }
         assumeTrue(LinuxMmapLinker.isAvailable(), "mmap(2) regions are not available here");
         AdaptiveByteBufAllocator allocator = closer.add(new AdaptiveByteBufAllocator(true, false));
-        int size = PageStoreConfig.SEGMENT_SIZE_BYTES + 1;
+        int size = PageStoreConfig.directDefaults().segmentSize + 1;
         ByteBuf buf = allocator.directBuffer(size);
         long held = allocator.usedDirectMemory();
         assertTrue(held >= size);

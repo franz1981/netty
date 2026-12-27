@@ -29,7 +29,7 @@ final class PageStoreConfig {
     /** One bit per slice in a segment's bitmap. */
     private static final int MAX_SEGMENT_SIZE_BYTES = Long.SIZE * SLICE_SIZE_BYTES;
     /** {@code io.netty.allocator.pagestore.segmentSize}: the segment size, a multiple of 2 MiB. */
-    static final int SEGMENT_SIZE_BYTES = clampSegmentSize(SystemPropertyUtil.getInt(
+    private static final int SEGMENT_SIZE_BYTES = clampSegmentSize(SystemPropertyUtil.getInt(
             "io.netty.allocator.pagestore.segmentSize",
             AdaptivePoolingAllocator.IS_LOW_MEM ? 2 * 1024 * 1024 : MAX_SEGMENT_SIZE_BYTES));
     private static final int SEGMENT_SIZE_UNIT_BYTES = 2 * 1024 * 1024;
@@ -56,7 +56,7 @@ final class PageStoreConfig {
     private static final int MIN_HEAP_SEGMENT_SLICES = 3;
 
     /** {@code io.netty.allocator.pagestore.heapSegmentSize}: by default one slice less than the direct segment. */
-    static final int HEAP_SEGMENT_SIZE_BYTES = clampHeapSegmentSize(SystemPropertyUtil.getInt(
+    private static final int HEAP_SEGMENT_SIZE_BYTES = clampHeapSegmentSize(SystemPropertyUtil.getInt(
             "io.netty.allocator.pagestore.heapSegmentSize", SEGMENT_SIZE_BYTES - SLICE_SIZE_BYTES));
 
     static {
@@ -94,7 +94,7 @@ final class PageStoreConfig {
         return Math.round((double) value / unit) * unit;
     }
 
-    static int defaultRegionSize(int segmentSize) {
+    private static int defaultRegionSize(int segmentSize) {
         return Long.SIZE * segmentSize;
     }
 
@@ -106,7 +106,7 @@ final class PageStoreConfig {
                 (long) Long.SIZE * SEGMENT_SIZE_BYTES);
     }
 
-    static int clampSegmentSize(int size) {
+    private static int clampSegmentSize(int size) {
         return (int) clamp(round(size, SEGMENT_SIZE_UNIT_BYTES), SEGMENT_SIZE_UNIT_BYTES, MAX_SEGMENT_SIZE_BYTES);
     }
 

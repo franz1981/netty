@@ -61,7 +61,7 @@ final class AdaptivePoolingAllocator {
 
     private static final boolean DISABLE_THREAD_LOCAL_MAGAZINES_ON_LOW_MEM = SystemPropertyUtil.getBoolean(
             "io.netty.allocator.pagestore.disableThreadLocalMagazinesOnLowMemory", true);
-    static final boolean THREAD_LOCAL_HEAPS = !IS_LOW_MEM || !DISABLE_THREAD_LOCAL_MAGAZINES_ON_LOW_MEM;
+    private static final boolean THREAD_LOCAL_HEAPS = !IS_LOW_MEM || !DISABLE_THREAD_LOCAL_MAGAZINES_ON_LOW_MEM;
 
     private static final AtomicReferenceFieldUpdater<AdaptivePoolingAllocator, Heap[]> STRIPES =
             AtomicReferenceFieldUpdater.newUpdater(AdaptivePoolingAllocator.class, Heap[].class, "stripes");
@@ -71,7 +71,7 @@ final class AdaptivePoolingAllocator {
     private static final int MAX_STRIPES = IS_LOW_MEM ? 1 :
             MathUtil.safeFindNextPositivePowerOfTwo(NettyRuntime.availableProcessors() * 2);
     /** Above this size low-memory mode uses spans of mapped regions, if any; elsewhere both sides end the same. */
-    static final int MAX_POOLED_BUF_SIZE = IS_LOW_MEM ? 256 * 1024 : 1024 * 1024;
+    private static final int MAX_POOLED_BUF_SIZE = IS_LOW_MEM ? 256 * 1024 : 1024 * 1024;
 
     /**
      * {@code io.netty.allocator.pagestore.chunkPurgeInterval}: every this many chunks' worth of allocations, a
@@ -97,7 +97,7 @@ final class AdaptivePoolingAllocator {
     private static final int SIZE_CLASSES_COUNT = SizeClassTable.SIZES_COUNT;
 
     /** Largest size served by a size class in low-memory mode: the size classes above it are not pooled there. */
-    static final int LOW_MEM_MAX_SIZE_CLASS = 16896;
+    private static final int LOW_MEM_MAX_SIZE_CLASS = 16896;
 
     private static final int POOLED_SIZE_CLASSES_COUNT =
             IS_LOW_MEM ? SizeClassTable.sizeClassIndex(LOW_MEM_MAX_SIZE_CLASS) + 1 : SIZE_CLASSES_COUNT;
@@ -709,7 +709,7 @@ final class AdaptivePoolingAllocator {
         void applyNotes() {
             Chunk cur = notes.takeAll();
             while (cur != null) {
-                Chunk next = PendingChunks.rearm(cur);
+                Chunk next = PendingChunks.unlink(cur);
                 SizeClassedChunk chunk = (SizeClassedChunk) cur;
                 chunk.magazine.slotReturned(chunk);
                 cur = next;
@@ -721,7 +721,7 @@ final class AdaptivePoolingAllocator {
          * the size classes that allocated nothing since go dormant ({@link SizeClassMagazine#releaseChunksIfIdle}).
          * Returns whether it was not due or a size class is still active.
          */
-        boolean releaseIdleClassesIfDue(long now) {
+        private boolean releaseIdleClassesIfDue(long now) {
             if (now - lastIdleCheckNanos < store.config.idleDelayNanos) {
                 return true;
             }
@@ -998,7 +998,7 @@ final class AdaptivePoolingAllocator {
             } while (!HEAD.compareAndSet(this, head, chunk));
         }
 
-        /** The first queued chunk, whose successors {@link #rearm} returns, or {@code null}. Owner only. */
+        /** The first queued chunk, whose successors {@link #unlink} returns, or {@code null}. Owner only. */
         Chunk takeAll() {
             if (head == null) {
                 return null;
@@ -1012,7 +1012,7 @@ final class AdaptivePoolingAllocator {
          * store, not a lazySet: the store half of a Dekker pair with the releaser's CAS-then-read of {@code
          * pendingNext}, or both sides could miss each other.
          */
-        static Chunk rearm(Chunk chunk) {
+        static Chunk unlink(Chunk chunk) {
             Chunk next = chunk.pendingNext;
             NEXT.set(chunk, null);
             return next == END ? null : next;
@@ -1113,9 +1113,9 @@ final class AdaptivePoolingAllocator {
         private int nextColour;
 
         private SizeClassedChunk current;
-        final ChunkQueue reusable = new ChunkQueue();
-        final ChunkQueue full = new ChunkQueue();
-        final ChunkQueue spare = new ChunkQueue();
+        private final ChunkQueue reusable = new ChunkQueue();
+        private final ChunkQueue full = new ChunkQueue();
+        private final ChunkQueue spare = new ChunkQueue();
 
         private final int tickThreshold;
         private int allocCount;
@@ -1473,11 +1473,11 @@ final class AdaptivePoolingAllocator {
          * is {@code i} plus {@code i * e / 2^40}, with {@code e < slotSize}, so exactly {@code i} while
          * {@code d < 2^40}, and the product stays below {@code 2^63} while {@code i < 2^23}.
          */
-        static long indexReciprocal(int slotSize) {
+        private static long indexReciprocal(int slotSize) {
             return ((1L << 40) + slotSize - 1) / slotSize;
         }
 
-        static int index(int distance, long indexRecip) {
+        private static int index(int distance, long indexRecip) {
             return (int) ((long) distance * indexRecip >>> 40);
         }
 
@@ -1611,8 +1611,8 @@ final class AdaptivePoolingAllocator {
         private SizeClassedChunk nextAbandoned;
         final SizeClassMagazine magazine;
         /** The segment this chunk is a span of, from slice {@link #spanStart}; {@code null} before its first span. */
-        Segment segment;
-        int spanStart;
+        private Segment segment;
+        private int spanStart;
 
         SizeClassedChunk(SizeClassMagazine magazine, int colour) {
             super(null, magazine.heap.allocator, true, magazine.chunkSize - colour);
@@ -1732,7 +1732,7 @@ final class AdaptivePoolingAllocator {
         private final int firstSegment;
         private final int segmentCount;
         /** Where those segments start in {@code delegate}, the region's buffer; 0 for an allocation of its own. */
-        final int base;
+        private final int base;
 
         OneShotChunk(AbstractByteBuf delegate, AdaptivePoolingAllocator allocator, Region region, int firstSegment,
                      int segmentCount) {

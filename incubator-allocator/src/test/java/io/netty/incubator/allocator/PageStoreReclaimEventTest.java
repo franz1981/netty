@@ -45,7 +45,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @EnabledForJreRange(min = JRE.JAVA_11)
 @Isolated("Fills the direct memory counter up to its limit, and a recording takes every thread's events")
 class PageStoreReclaimEventTest {
-    private static final int SEGMENT = PageStoreConfig.SEGMENT_SIZE_BYTES;
+    private static final int SEGMENT = PageStoreConfig.directDefaults().segmentSize;
 
     @RegisterExtension
     final AllocatorCloser closer = new AllocatorCloser();

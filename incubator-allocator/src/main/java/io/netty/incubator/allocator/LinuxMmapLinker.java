@@ -159,19 +159,19 @@ final class LinuxMmapLinker {
     }
 
     private static final class Linked {
-        static final int PROT_READ = 0x1;
-        static final int PROT_WRITE = 0x2;
-        static final int MAP_PRIVATE = 0x02;
-        static final int MAP_ANONYMOUS = 0x20;
-        static final int MAP_NORESERVE = 0x4000;
+        private static final int PROT_READ = 0x1;
+        private static final int PROT_WRITE = 0x2;
+        private static final int MAP_PRIVATE = 0x02;
+        private static final int MAP_ANONYMOUS = 0x20;
+        private static final int MAP_NORESERVE = 0x4000;
         static final int MADV_DONTNEED = 4;
         static final int MADV_HUGEPAGE = 14;
         static final int MADV_NOHUGEPAGE = 15;
         static final long MAP_FAILED = -1L;
 
-        static final MethodHandle MMAP;
-        static final MethodHandle MUNMAP;
-        static final MethodHandle MADVISE;
+        private static final MethodHandle MMAP;
+        private static final MethodHandle MUNMAP;
+        private static final MethodHandle MADVISE;
         static final Throwable UNAVAILABILITY_CAUSE;
 
         static {

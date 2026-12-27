@@ -44,7 +44,7 @@ final class AdaptiveByteBuf extends AbstractReferenceCountedByteBuf {
     // where this buffer starts in rootParent
     private int startIndex;
     private AbstractByteBuf rootParent;
-    Chunk chunk;
+    private Chunk chunk;
     private int length;
     private int maxFastCapacity;
     private ByteBuffer tmpNioBuf;

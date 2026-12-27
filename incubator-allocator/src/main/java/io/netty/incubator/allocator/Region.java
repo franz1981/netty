@@ -31,7 +31,7 @@ final class Region {
     /** Asks for huge pages and holds only runs of {@code PageStore.HUGE_RUN_BYTES} or more. */
     final boolean huge;
     final int segmentCount;
-    final int length;
+    private final int length;
     final Segment[] segments;
     /** Place in the store's regions; the high half of its segments' ids. */
     final int index;

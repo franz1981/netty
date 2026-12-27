@@ -41,33 +41,33 @@ import jdk.jfr.Registered;
 final class PageStoreStateEvent extends Event {
     static final String NAME = "io.netty.pagestore.PageStoreState";
     @Description("Identity of the page store (its allocator's)")
-    public int store;
+    private int store;
     @Description("Index of the region")
-    public int region;
+    private int region;
     @Description("Start of the region")
     @MemoryAddress
-    public long base;
+    private long base;
     @DataAmount
     @Description("Length of the region")
-    public long length;
+    private long length;
     @DataAmount
     @Description("Bytes of slices claimed by chunks or buffers")
-    public long outBytes;
+    private long outBytes;
     @DataAmount
     @Description("Bytes of free slices with memory behind them")
-    public long freeCommittedBytes;
+    private long freeCommittedBytes;
     @DataAmount
     @Description("Bytes of free slices purged since they were last used")
-    public long purgedBytes;
+    private long purgedBytes;
     @DataAmount
     @Description("Bytes of slices never used")
-    public long untouchedBytes;
+    private long untouchedBytes;
     @Description("Address ranges of the slices claimed, as start-end in hex, comma separated")
-    public String out;
+    private String out;
     @Description("Address ranges of the free slices with memory behind them")
-    public String freeCommitted;
+    private String freeCommitted;
     @Description("Address ranges of the purged free slices")
-    public String purged;
+    private String purged;
 
     private static final PageStoreStateEvent INSTANCE = new PageStoreStateEvent();
 

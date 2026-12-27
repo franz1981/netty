@@ -63,7 +63,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @Isolated("A recording takes the page store events of every thread, and on JDK 11 Flight Recorder loses a recording's "
         + "data when other tests allocate meanwhile")
 class PageStoreJfrTest {
-    private static final int SEGMENT = PageStoreConfig.SEGMENT_SIZE_BYTES;
+    private static final int SEGMENT = PageStoreConfig.directDefaults().segmentSize;
 
     @RegisterExtension
     final AllocatorCloser closer = new AllocatorCloser();

@@ -65,7 +65,7 @@ final class PageStore {
     private static final AtomicLongFieldUpdater<PageStore> PURGE_FAILURES =
             AtomicLongFieldUpdater.newUpdater(PageStore.class, "purgeFailures");
     private static final Region[] NO_REGIONS = new Region[0];
-    static final int NO_GROUP = -2;
+    private static final int NO_GROUP = -2;
     /**
      * {@link #purgeState}: a sweep is owed, for a span freed or a release into an abandoned chunk since the last one
      * began, or for memory it found too young.
