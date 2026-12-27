@@ -15,22 +15,40 @@
  */
 package io.netty.testsuite.transport;
 
+import io.netty.buffer.AdaptiveByteBufAllocator;
 import io.netty.buffer.ByteBufAllocator;
+import io.netty.buffer.PooledByteBufAllocator;
 import org.junit.jupiter.api.Test;
 
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 public class TestsuitePermutationTest {
 
     @Test
-    public void thePageStoreAllocatorRunsTheTestsuiteWhenSelected() {
+    public void thePageStoreAllocatorRunsTheTestsuiteAloneWhenSelected() {
         assumeTrue("pagestore".equals(System.getProperty("io.netty.allocator.type")));
-        boolean found = false;
+        assertEquals(Collections.singletonList("io.netty.incubator.allocator.AdaptiveByteBufAllocator"),
+                allocatorClasses());
+    }
+
+    @Test
+    public void thePooledAndTheAdaptiveAllocatorRunTheTestsuiteByDefault() {
+        assumeTrue(System.getProperty("io.netty.allocator.type") == null);
+        assertEquals(Arrays.asList(PooledByteBufAllocator.class.getName(), AdaptiveByteBufAllocator.class.getName()),
+                allocatorClasses());
+    }
+
+    private static List<String> allocatorClasses() {
+        List<String> classes = new ArrayList<String>();
         for (ByteBufAllocator allocator : TestsuitePermutation.allocator()) {
-            found |= "io.netty.incubator.allocator.AdaptiveByteBufAllocator".equals(allocator.getClass().getName());
+            classes.add(allocator.getClass().getName());
         }
-        assertTrue(found, "-Dio.netty.allocator.type=pagestore did not add the page-store allocator: "
-                + TestsuitePermutation.allocator());
+        return classes;
     }
 }
