@@ -69,8 +69,8 @@ final class PageStoreAllocators {
         final PageStoreConfig heap;
 
         Geometry(int directSegment, int directRegion) {
-            direct = new PageStoreConfig(directSegment, IDLE_DELAY_NANOS, directRegion);
-            heap = new PageStoreConfig(PageStoreConfig.heapDefaults().segmentSize, IDLE_DELAY_NANOS, 0);
+            direct = new PageStoreConfig(directSegment, IDLE_DELAY_NANOS, directRegion, false);
+            heap = new PageStoreConfig(PageStoreConfig.heapDefaults().segmentSize, IDLE_DELAY_NANOS, 0, false);
         }
     }
 
@@ -112,8 +112,9 @@ final class PageStoreAllocators {
         int heapSegment = 3 * SLICE_SIZE_BYTES;
         int directSegment = 2 * 1024 * 1024;
         PageStoreConfig direct = new PageStoreConfig(directSegment, PageStoreConfig.directDefaults().idleDelayNanos,
-                128 * 1024 * 1024);
-        PageStoreConfig heap = new PageStoreConfig(heapSegment, PageStoreConfig.heapDefaults().idleDelayNanos, 0);
+                128 * 1024 * 1024, false);
+        PageStoreConfig heap = new PageStoreConfig(heapSegment, PageStoreConfig.heapDefaults().idleDelayNanos, 0,
+                false);
         return new AdaptiveByteBufAllocator(!PlatformDependent.isExplicitNoPreferDirect(), false, direct, heap,
                 mmapWhereLinked(), Ticker.systemTicker(), null);
     }

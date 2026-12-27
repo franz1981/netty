@@ -423,6 +423,7 @@
                 <io.netty.allocator.pagestore.segmentRegionSize>24117248</io.netty.allocator.pagestore.segmentRegionSize>
                 <io.netty.allocator.pagestore.heapSegmentSize>656360</io.netty.allocator.pagestore.heapSegmentSize>
                 <io.netty.allocator.pagestore.purgeDelay>5000</io.netty.allocator.pagestore.purgeDelay>
+                <io.netty.allocator.pagestore.backgroundPurge>true</io.netty.allocator.pagestore.backgroundPurge>
                 <pagestore.test.expect.segmentSize>4194304</pagestore.test.expect.segmentSize>
                 <pagestore.test.expect.segmentRegionSize>25165824</pagestore.test.expect.segmentRegionSize>
                 <pagestore.test.expect.heapSegmentSize>655360</pagestore.test.expect.heapSegmentSize>
@@ -445,6 +446,7 @@
                 <io.netty.allocator.pagestore.heapSegmentSize>2147483647</io.netty.allocator.pagestore.heapSegmentSize>
                 <io.netty.allocator.pagestore.purgeDelay>100000000</io.netty.allocator.pagestore.purgeDelay>
                 <io.netty.allocator.pagestore.purgeWhenIdle>false</io.netty.allocator.pagestore.purgeWhenIdle>
+                <io.netty.allocator.pagestore.backgroundPurge>true</io.netty.allocator.pagestore.backgroundPurge>
                 <pagestore.test.expect.segmentSize>4194304</pagestore.test.expect.segmentSize>
                 <pagestore.test.expect.segmentRegionSize>268435456</pagestore.test.expect.segmentRegionSize>
                 <pagestore.test.expect.heapSegmentSize>4194304</pagestore.test.expect.heapSegmentSize>

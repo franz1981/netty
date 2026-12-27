@@ -21,7 +21,7 @@ import io.netty.util.internal.logging.InternalLoggerFactory;
 
 import java.util.concurrent.TimeUnit;
 
-/** Immutable geometry of one {@link PageStore}: slice, segment, region, idle delay. */
+/** Immutable settings of one {@link PageStore}: slice, segment, region, idle delay, who purges. */
 final class PageStoreConfig {
     private static final InternalLogger logger = InternalLoggerFactory.getInstance(PageStoreConfig.class);
     /** A power of two. */
@@ -51,6 +51,9 @@ final class PageStoreConfig {
     /** {@code io.netty.allocator.pagestore.purgeWhenIdle}: a task per store on {@link PurgeThread}; default true. */
     static final boolean PURGE_WHEN_IDLE =
             SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.purgeWhenIdle", true);
+    /** {@code io.netty.allocator.pagestore.backgroundPurge}: leaves the purge to that task; default false. */
+    private static final boolean BACKGROUND_PURGE =
+            SystemPropertyUtil.getBoolean("io.netty.allocator.pagestore.backgroundPurge", false);
 
     /** The fewest slices of a heap allocator's segment: one buffer of the largest size class takes 3. */
     private static final int MIN_HEAP_SEGMENT_SLICES = 3;
@@ -65,6 +68,11 @@ final class PageStoreConfig {
         logEffective("heapSegmentSize", HEAP_SEGMENT_SIZE_BYTES);
         logEffective("purgeDelay", PURGE_DELAY_MILLIS);
         logger.debug("-Dio.netty.allocator.pagestore.purgeWhenIdle: {}", PURGE_WHEN_IDLE);
+        logger.debug("-Dio.netty.allocator.pagestore.backgroundPurge: {}", BACKGROUND_PURGE && PURGE_WHEN_IDLE);
+        if (BACKGROUND_PURGE && !PURGE_WHEN_IDLE) {
+            logger.warn("-Dio.netty.allocator.pagestore.backgroundPurge=true is ignored: "
+                    + "-Dio.netty.allocator.pagestore.purgeWhenIdle is false");
+        }
     }
 
     // logs the value in use, and warns if the property was set and then rounded or clamped
@@ -126,8 +134,10 @@ final class PageStoreConfig {
      * #withMallocRegions}; 0: none mapped.
      */
     final int regionSize;
+    /** Allocating threads leave the purge to the store's task while that is scheduled; no effect without a task. */
+    final boolean backgroundPurge;
 
-    PageStoreConfig(int segmentSize, long idleDelayNanos, int regionSize) {
+    PageStoreConfig(int segmentSize, long idleDelayNanos, int regionSize, boolean backgroundPurge) {
         this.segmentSize = segmentSize;
         sliceSize = SLICE_SIZE_BYTES;
         sliceShift = Integer.numberOfTrailingZeros(SLICE_SIZE_BYTES);
@@ -135,19 +145,20 @@ final class PageStoreConfig {
         purgeCheckNanos = idleDelayNanos >>> 2;
         assert regionSize >= 0 && regionSize % segmentSize == 0 && regionSize / segmentSize <= Long.SIZE : regionSize;
         this.regionSize = regionSize;
+        this.backgroundPurge = backgroundPurge;
     }
 
     /** For a store without {@code mmap}: regions of one segment from the memory source. */
     PageStoreConfig withMallocRegions() {
-        return new PageStoreConfig(segmentSize, idleDelayNanos, segmentSize);
+        return new PageStoreConfig(segmentSize, idleDelayNanos, segmentSize, backgroundPurge);
     }
 
     static PageStoreConfig heapDefaults() {
-        return new PageStoreConfig(HEAP_SEGMENT_SIZE_BYTES, IDLE_DELAY_NANOS, 0);
+        return new PageStoreConfig(HEAP_SEGMENT_SIZE_BYTES, IDLE_DELAY_NANOS, 0, BACKGROUND_PURGE);
     }
 
     static PageStoreConfig directDefaults() {
-        return new PageStoreConfig(SEGMENT_SIZE_BYTES, IDLE_DELAY_NANOS, SEGMENT_REGION_SIZE_BYTES);
+        return new PageStoreConfig(SEGMENT_SIZE_BYTES, IDLE_DELAY_NANOS, SEGMENT_REGION_SIZE_BYTES, BACKGROUND_PURGE);
     }
 
     int segmentsPerRegion() {

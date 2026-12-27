@@ -51,7 +51,8 @@ import java.util.concurrent.locks.ReentrantLock;
  * A freed span arms the purge. Once the idle delay passed, allocating threads sweep every segment, one thread at a
  * time and one bounded batch each ({@link #purgeIfDue}); given an executor, {@link PurgeTask} does too, so memory also
  * goes back when nothing allocates. The task also runs while an event loop's heap is open, to have the loop release the
- * chunks of its idle size classes. Mapped runs of {@link #HUGE_RUN_BYTES} or more share regions that hold nothing
+ * chunks of its idle size classes. With {@link PageStoreConfig#backgroundPurge} only the task sweeps, a whole sweep a
+ * run, unless the executor refused it. Mapped runs of {@link #HUGE_RUN_BYTES} or more share regions that hold nothing
  * else ({@link Region#huge}); their release purges them at once ({@link Region#releaseSegments}). Everything free is
  * purged when the direct memory limit refuses a charge ({@link #reclaim}).
  */
@@ -1003,12 +1004,25 @@ final class PageStore {
     }
 
     /**
+     * Any thread, from the allocation paths: {@link #purgeBatchIfDue}, unless {@link PageStoreConfig#backgroundPurge}
+     * leaves it to the scheduled task. The caller holds no lock of a heap or of the store.
+     */
+    void purgeIfDue(long now) {
+        if (!config.backgroundPurge || (purgeState & TASK_SCHEDULED) == 0) {
+            purgeBatchIfDue(now);
+        } else if (PlatformDependent.isJfrEnabled()) {
+            // a recording that just started would miss events until the task runs
+            PageStoreJfr.poll();
+        }
+    }
+
+    /**
      * Any thread, from the allocation paths and the task: runs one batch of a sweep if due, as the only purger (CAS on
      * {@link #purging}; a loser goes on), then queues the task if the executor refused it before. Due: the store is
      * open, and a sweep is in progress; or one is owed, was armed {@link PageStoreConfig#idleDelayNanos} ago, and the
      * last one started {@link PageStoreConfig#purgeCheckNanos} ago. The caller holds no lock of a heap or of the store.
      */
-    void purgeIfDue(long now) {
+    private void purgeBatchIfDue(long now) {
         if (PlatformDependent.isJfrEnabled()) {
             PageStoreJfr.poll();
         }
@@ -1024,6 +1038,24 @@ final class PageStore {
         }
         if (purgeTask != null) {
             scheduleIfRefused(now);
+        }
+    }
+
+    /**
+     * The task: runs batch after batch until the sweep in progress ended, the store closed or another thread is the
+     * purger. It looks for {@link #CLOSED} before each, so {@link #close} waits for one at most, and starts no sweep.
+     */
+    private void finishSweep() {
+        boolean sweeping = true;
+        while (sweeping && PURGING.compareAndSet(this, 0, 1)) {
+            try {
+                sweeping = (purgeState & (SWEEPING | CLOSED)) == SWEEPING;
+                if (sweeping) {
+                    purgeBatch(nanoTime());
+                }
+            } finally {
+                purging = 0;
+            }
         }
     }
 
@@ -1260,10 +1292,11 @@ final class PageStore {
 
     /**
      * The store's one task on its purge executor: once a check interval while {@link #WORK} is set, a stripe was active
-     * at the last visit or an event loop's heap is open, it runs a batch if due. Once per {@link
-     * PageStoreConfig#idleDelayNanos} it also releases the chunks of idle size classes of the stripes whose lock is
-     * free, and asks the event loops to do the same for theirs. It queues its next run before it works. Its fields
-     * belong to the executor's thread, but for the refusals.
+     * at the last visit or an event loop's heap is open, it runs a batch if due, with {@link
+     * PageStoreConfig#backgroundPurge} the whole sweep. Once per {@link PageStoreConfig#idleDelayNanos} it also
+     * releases the chunks of idle size classes of the stripes whose lock is free, and asks the event loops to do the
+     * same for theirs. It queues its next run before it works. Its fields belong to the executor's thread, but for the
+     * refusals.
      */
     private final class PurgeTask implements Runnable {
         private final Executor executor;
@@ -1311,7 +1344,10 @@ final class PageStore {
                     allocator.submitLoopCleanups();
                     stripesActive = allocator.releaseIdleStripeClasses(now);
                 }
-                purgeIfDue(nanoTime());
+                purgeBatchIfDue(nanoTime());
+                if (config.backgroundPurge) {
+                    finishSweep();
+                }
             } catch (Throwable t) {
                 // caught to be logged: the purge thread drops what a task throws
                 logger.warn("The purge task of the page store failed.", t);

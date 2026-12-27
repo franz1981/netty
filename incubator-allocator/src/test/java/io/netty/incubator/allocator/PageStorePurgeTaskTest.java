@@ -38,6 +38,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static io.netty.incubator.allocator.BufferChecks.stamp;
+import static io.netty.incubator.allocator.BufferChecks.verify;
 import static io.netty.incubator.allocator.PageStoreAllocators.IDLE_DELAY_NANOS;
 import static io.netty.incubator.allocator.PageStoreAllocators.allocate;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumePooled;
@@ -295,6 +297,71 @@ class PageStorePurgeTaskTest {
         assertThat(used(alloc)).isZero();
     }
 
+    @ParameterizedTest
+    @EnumSource(Memory.class)
+    void withoutBackgroundPurgeAllocationsGiveMemoryBackWhileTheTaskWaits(Memory memory) {
+        AdaptiveByteBufAllocator alloc = newAllocator(memory);
+        assumePooled(memory.config().segmentSize);
+
+        releaseTwoSegmentsAndAllocateLater(alloc, memory);
+
+        assertThat(executor.isScheduled()).isTrue();
+        assertThat(used(alloc)).isEqualTo(memory.config().segmentSize);
+    }
+
+    @ParameterizedTest
+    @EnumSource(Memory.class)
+    void withBackgroundPurgeOnlyTheTaskGivesMemoryBack(Memory memory) throws Exception {
+        assumeThreadLocalHeaps();
+        AdaptiveByteBufAllocator alloc = newBackgroundPurgeAllocator(memory);
+        assumePooled(memory.config().segmentSize);
+
+        // with a heap of its own, as an event loop has
+        TestThreads.runOnThread(true, () -> releaseTwoSegmentsAndAllocateLater(alloc, memory));
+
+        assertThat(used(alloc)).isEqualTo(2L * memory.config().segmentSize);
+        executor.runUntilStopped();
+        assertThat(used(alloc)).isZero();
+    }
+
+    /** Without the setting it takes several: see the test of a batch a run. */
+    @ParameterizedTest
+    @EnumSource(Memory.class)
+    void withBackgroundPurgeOneRunOfTheTaskGivesBackMoreThanABatch(Memory memory) {
+        AdaptiveByteBufAllocator alloc = newBackgroundPurgeAllocator(memory);
+        assumePooled(memory.config().segmentSize);
+        // more segments than one batch makes native calls for, and a live one between them
+        List<ByteBuf> buffers = wholeSegments(alloc, memory, 25);
+        ByteBuf live = buffers.remove(12);
+        held.add(live);
+        stamp(live, 1);
+        release(buffers);
+
+        executor.runOnce(IDLE_DELAY_NANOS);
+
+        assertThat(used(alloc)).isEqualTo(memory.config().segmentSize);
+        verify(live, 1);
+    }
+
+    /** As while no thread can be started, and then one can. */
+    @ParameterizedTest
+    @EnumSource(Memory.class)
+    void withBackgroundPurgeAllocationsGiveMemoryBackUntilTheTaskIsAccepted(Memory memory) {
+        AdaptiveByteBufAllocator alloc = newBackgroundPurgeAllocator(memory);
+        int segment = memory.config().segmentSize;
+        assumePooled(segment);
+        executor.refuses = true;
+        releaseTwoSegmentsAndAllocateLater(alloc, memory);
+        assertThat(used(alloc)).isEqualTo(segment);
+
+        executor.refuses = false;
+        ticker.advance(CHECK_NANOS, TimeUnit.NANOSECONDS);
+        allocate(alloc, memory, segment).release();
+        assertThat(executor.isScheduled()).isTrue();
+        releaseTwoSegmentsAndAllocateLater(alloc, memory);
+        assertThat(used(alloc)).isEqualTo(2L * segment);
+    }
+
     @Test
     void aPurgeThatThrowsInTheTaskEndsTheSweepAndNotTheTask() {
         assumeMapped(Memory.DIRECT_MAPPED);
@@ -351,6 +418,21 @@ class PageStorePurgeTaskTest {
         assumeMapped(memory);
         return closer.add(new AdaptiveByteBufAllocator(true, true, direct, heap,
                 memory.mapped ? PageStoreAllocators.mmapWhereLinked() : null, ticker, executor));
+    }
+
+    private AdaptiveByteBufAllocator newBackgroundPurgeAllocator(Memory memory) {
+        PageStoreConfig direct = Geometry.DEFAULTS.direct;
+        PageStoreConfig heap = Geometry.DEFAULTS.heap;
+        return newAllocator(memory,
+                new PageStoreConfig(direct.segmentSize, direct.idleDelayNanos, direct.regionSize, true),
+                new PageStoreConfig(heap.segmentSize, heap.idleDelayNanos, heap.regionSize, true));
+    }
+
+    /** The allocation takes one of the two again: the other can go back. */
+    private void releaseTwoSegmentsAndAllocateLater(AdaptiveByteBufAllocator alloc, Memory memory) {
+        release(wholeSegments(alloc, memory, 2));
+        ticker.advance(2 * IDLE_DELAY_NANOS, TimeUnit.NANOSECONDS);
+        allocate(alloc, memory, memory.config().segmentSize).release();
     }
 
     private static void release(List<ByteBuf> buffers) {

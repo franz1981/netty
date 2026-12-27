@@ -22,6 +22,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import static io.netty.incubator.allocator.BufferChecks.releaseAll;
 import static io.netty.incubator.allocator.PageStoreAllocators.assumePooled;
 import static io.netty.incubator.allocator.PageStoreAllocators.pooledBuffers;
+import static io.netty.incubator.allocator.PageStoreAllocators.used;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -71,7 +74,31 @@ final class PageStoreConfigTest {
         assertEquals(wanted, runs);
     }
 
-    /** The property is the whole wait; a store's own delay is a quarter of it. */
+    /** With a task that never gets to run: an allocation gives memory back unless both properties are true. */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void theBackgroundPurgePropertyIsFollowed(boolean direct) {
+        PageStoreConfig config = direct ? PageStoreConfig.directDefaults() : PageStoreConfig.heapDefaults();
+        int segment = config.segmentSize;
+        assumePooled(segment);
+        boolean task = !"false".equals(System.getProperty("io.netty.allocator.pagestore.purgeWhenIdle"));
+        AdaptiveByteBufAllocator alloc = closer.add(new AdaptiveByteBufAllocator(direct, true,
+                PageStoreConfig.directDefaults(), PageStoreConfig.heapDefaults(), null, ticker,
+                task ? waiting -> { } : null));
+        List<ByteBuf> idle = new ArrayList<ByteBuf>();
+        idle.add(alloc.buffer(segment));
+        idle.add(alloc.buffer(segment));
+        releaseAll(idle);
+        ticker.advance(2 * config.idleDelayNanos, TimeUnit.NANOSECONDS);
+        alloc.buffer(segment).release();
+        boolean kept = task && Boolean.getBoolean("io.netty.allocator.pagestore.backgroundPurge");
+        assertEquals(kept ? 2L * segment : segment, used(alloc));
+    }
+
+    /**
+     * The property is the whole wait; a store's own delay is a quarter of it. Without a purge task allocations give
+     * the memory back, whatever {@code backgroundPurge} is.
+     */
     @Test
     void thePurgeDelayIsKeptOrClamped() {
         long delay = TimeUnit.MILLISECONDS.toNanos(Long.getLong("pagestore.test.expect.purgeDelayMillis"));

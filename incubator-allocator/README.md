@@ -39,6 +39,7 @@ fall within about 20 seconds after a burst:
 |---|---|---|---|
 | `io.netty.allocator.pagestore.purgeDelay` | 16000 (ms) | About how long unused memory is kept. Some of it is freed earlier; after a large burst it can take longer. Allowed: 1000 to 600000. | Lower: more work when the next burst comes, and the background thread runs more often. Higher: more memory held between bursts. |
 | `io.netty.allocator.pagestore.purgeWhenIdle` | `true` | `true`: memory is also freed while your application allocates nothing. `false`: only while it allocates. | A background thread, and an extra task on each event loop that used memory. |
+| `io.netty.allocator.pagestore.backgroundPurge` | `false` | `false`: the threads that allocate buffers free unused memory too. `true`: they leave it to the background thread of `purgeWhenIdle`. Ignored if `purgeWhenIdle` is `false`. | `true`: unused memory waits until that one thread gets to run. |
 | `io.netty.allocator.pagestore.mmap` | `true` | `true`: requests direct memory directly from Linux, so more of it can be given back. Ignored unless you run Linux (x86_64 or aarch64), Java 23 or later and the second flag of step 2. The debug log of `io.netty.incubator.allocator` says if it is used. | Can be slower in some cases, see Known limits. |
 
 ## Known limits
@@ -46,7 +47,10 @@ fall within about 20 seconds after a burst:
 **For everyone**
 
 - The threads that allocate buffers also free unused memory, event loops included. This can take several milliseconds
-  at a time.
+  at a time. With `backgroundPurge` set to `true`, the background thread does this instead. A thread still frees memory
+  itself when it releases a buffer that got memory of its own, such as a very large one (see below), when direct memory
+  runs out, or while the background thread cannot be started. When direct memory runs out, it frees all unused memory
+  at once, which can take longer (not tested).
 - If buffers are often released by another thread than the one that allocated them, direct memory can run out sooner
   than with Netty's normal allocator. If that happens, set a larger `-XX:MaxDirectMemorySize`, or a larger
   `-Dio.netty.maxDirectMemory` if you use that one.

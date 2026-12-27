@@ -75,8 +75,11 @@ Idle means unused for `PageStoreConfig.idleDelayNanos`, a quarter of the setting
   The region stays mapped until `PageStore.close`. A buffer of about 32 MiB or more (`HUGE_RUN_BYTES`) is purged by its
   release.
 - **Idle regions, without `mmap`:** `PageStore.releaseIfIdle` frees the region, only as a whole.
-- **On allocation:** `PageStore.purgeIfDue`, one thread at a time, a limited batch per call.
-- **In `PageStore.PurgeTask`:** it calls `purgeIfDue`, cleans up the stripes, and submits `Heap.run` to the event loops.
+- **On allocation:** `PageStore.purgeIfDue`, one thread at a time, a limited batch per call (`purgeBatchIfDue`). With
+  `backgroundPurge` no batch while the task is queued.
+- **In `PageStore.PurgeTask`:** it calls `purgeBatchIfDue`, cleans up the stripes, and submits `Heap.run` to the event
+  loops. With `backgroundPurge` it goes on batch after batch until the sweep has ended (`finishSweep`). All stores share
+  its thread, so a long sweep delays the purge of the others.
 - **`PurgeThread`** runs that task: one daemon thread for all stores. It sleeps a check interval (`purgeCheckNanos`),
   runs what is queued and ends once nothing is. The task queues itself again while memory waits, a stripe was in use or
   an event loop's heap is open. If it cannot start, a later allocation tries again.
