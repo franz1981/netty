@@ -57,7 +57,7 @@ class Hidden {
 
             // closing a striped heap takes its write lock
             builder.allowBlockingCallsInside(
-                    "io.netty.incubator.allocator.AdaptivePoolingAllocator$Heap",
+                    "io.netty.incubator.allocator.Heap",
                     "close"
             );
         }

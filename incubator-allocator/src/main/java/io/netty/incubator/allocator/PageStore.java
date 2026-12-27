@@ -16,8 +16,7 @@
 package io.netty.incubator.allocator;
 
 import io.netty.buffer.AbstractByteBuf;
-import io.netty.incubator.allocator.AdaptivePoolingAllocator.Heap;
-import io.netty.incubator.allocator.AdaptivePoolingAllocator.SizeClassedChunk;
+import io.netty.incubator.allocator.SizeClassMagazine.SizeClassedChunk;
 import io.netty.util.concurrent.Ticker;
 import io.netty.util.internal.OutOfDirectMemoryError;
 import io.netty.util.internal.PlatformDependent;
@@ -40,8 +39,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *    span                              consecutive slices within one segment, claimed and freed together
  *   size-class chunk                   a span cut into slots of one size class ({@link SizeClassedChunk})
  *    slot                              a buffer position in a size-class chunk
- * chunk     {@link AdaptivePoolingAllocator.Chunk}  a size-class chunk, a segment's large spans, or one buffer's memory
- * heap      {@link AdaptivePoolingAllocator.Heap}  a thread-local heap, or a stripe under a lock: the chunks and
+ * chunk     {@link Chunk}              a size-class chunk, a segment's large spans, or one buffer's memory
+ * heap      {@link Heap}               a thread-local heap, or a stripe under a lock: the chunks and
  *                                      spans one thread, or one lock holder, allocates from
  * run       consecutive units or bits: of segments, or of the set bits of a bitmap
  * location  a segment id and a slice index in that segment in one long: where a span or run of segments starts

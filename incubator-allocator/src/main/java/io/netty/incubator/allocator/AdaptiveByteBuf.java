@@ -19,7 +19,6 @@ import io.netty.buffer.AbstractByteBuf;
 import io.netty.buffer.AbstractReferenceCountedByteBuf;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufAllocator;
-import io.netty.incubator.allocator.AdaptivePoolingAllocator.Chunk;
 import io.netty.util.ByteProcessor;
 import io.netty.util.IllegalReferenceCountException;
 import io.netty.util.internal.MathUtil;
@@ -39,7 +38,7 @@ import java.nio.channels.ScatteringByteChannel;
 final class AdaptiveByteBuf extends AbstractReferenceCountedByteBuf {
 
     /** The pool this object goes back to: the heap's whose chunk holds it; {@code null} for a fallback buffer. */
-    AdaptivePoolingAllocator.BufferPool pool;
+    BufferPool pool;
 
     // where this buffer starts in rootParent
     private int startIndex;
@@ -51,7 +50,7 @@ final class AdaptiveByteBuf extends AbstractReferenceCountedByteBuf {
     private boolean hasArray;
     private boolean hasMemoryAddress;
 
-    AdaptiveByteBuf(AdaptivePoolingAllocator.BufferPool pool) {
+    AdaptiveByteBuf(BufferPool pool) {
         super(0);
         this.pool = pool;
     }

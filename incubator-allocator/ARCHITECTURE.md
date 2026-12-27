@@ -3,9 +3,10 @@
 A pooling `ByteBufAllocator` that gives back memory that was not used for a while. Threads allocate from a `Heap`, and
 all heaps borrow their memory from one `PageStore`. Direct memory and memory on the Java heap have a set of both each.
 
-All is in the package `io.netty.incubator.allocator`. Open first `AdaptivePoolingAllocator` (heaps, chunks, allocation,
-release), then `PageStore`, `Segment` and `Region` (where memory comes from and how it goes back), then `SizeClassTable`
-and `PageStoreConfig` (sizes, delays). `io.netty.buffer` has an `AdaptivePoolingAllocator` too: do not mix them up.
+All is in the package `io.netty.incubator.allocator`. Open first `AdaptivePoolingAllocator` (picks the heap), `Heap`
+and `SizeClassMagazine` (chunks, allocation, release), then `PageStore`, `Segment` and `Region` (where memory comes from
+and how it goes back), then `SizeClassTable` and `PageStoreConfig` (sizes, delays). `io.netty.buffer` has an
+`AdaptivePoolingAllocator` too: do not mix them up.
 `MmapRegionSource` and `LinuxMmapLinker` call `mmap`, `Roots` makes the buffer behind a region, and `PageStoreJfr` and
 the `*Event` classes are for JFR.
 
@@ -27,8 +28,9 @@ A `Heap` has a `SizeClassMagazine` per size class. It owns chunks, never segment
 buffer has memory of its own; only above `MAX_POOLED_BUF_SIZE`, and with `mmap`, it is a span or whole segments.
 
 ## Allocation
-`AdaptivePoolingAllocator.allocate` picks the heap: `allocateOwned` for the thread's own, else `allocateShared`, which
-calls `Heap.tryAllocate` on one stripe after another, waiting for none. If all are busy: `allocateOneShot`. In the heap:
+`AdaptivePoolingAllocator.allocate` picks the heap: `Heap.allocateOwned` of the thread's own, else `allocateShared`,
+which calls `Heap.tryAllocate` on one stripe after another, waiting for none. If all are busy: `allocateOneShot`. In the
+heap:
 1. `SizeClassMagazine.allocate` takes a slot of the `current` chunk.
 2. If it has none, `allocateSlow` applies the notes (see Release), then tries `reusable`, `full` and a new span.
 3. For a span, `PageStore.claimSpan` takes free slices with a CAS on `Segment.free`, and calls `addRegion` if it finds
@@ -49,6 +51,7 @@ calls `Heap.tryAllocate` on one stripe after another, waiting for none. If all a
 | State | Written by |
 |---|---|
 | `Heap`, its magazines and chunks, the local side of `SlotFreeList` | the owner thread, or the holder of `Heap.lock`; for the chunks of a closed heap, the purger |
+| `Heap.submitted` | the purge task sets it; the cleanup it submitted clears it, or the task if the event loop refuses |
 | `SlotFreeList.remoteFreeList`, `PendingChunks`, `BufferPool.returned` | any thread adds, only the owner or lock holder takes |
 | `Segment.free` | any thread, by CAS. Who clears a bit holds that slice until it sets the bit again |
 | `Segment.committed`, `freedAt`, `everCommitted` | for each slice, only the thread that holds it |

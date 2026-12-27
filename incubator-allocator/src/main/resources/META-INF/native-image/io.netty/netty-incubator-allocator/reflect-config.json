@@ -20,7 +20,7 @@
     ]
   },
   {
-    "name": "io.netty.incubator.allocator.AdaptivePoolingAllocator$Chunk",
+    "name": "io.netty.incubator.allocator.Chunk",
     "fields": [
       {
         "name": "pendingNext"
@@ -28,7 +28,7 @@
     ]
   },
   {
-    "name": "io.netty.incubator.allocator.AdaptivePoolingAllocator$PendingChunks",
+    "name": "io.netty.incubator.allocator.Heap$PendingChunks",
     "fields": [
       {
         "name": "head"
@@ -36,7 +36,7 @@
     ]
   },
   {
-    "name": "io.netty.incubator.allocator.AdaptivePoolingAllocator$SlotFreeList",
+    "name": "io.netty.incubator.allocator.SlotFreeList",
     "fields": [
       {
         "name": "remoteFreeList"

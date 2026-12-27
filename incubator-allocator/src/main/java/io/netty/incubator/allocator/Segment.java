@@ -300,7 +300,7 @@ final class Segment {
     }
 
     /** Chunk of {@link #sharedSpans} and {@link #threadLocalSpans}: any thread's release frees the span at once. */
-    final class LargeSpanChunk extends AdaptivePoolingAllocator.Chunk {
+    final class LargeSpanChunk extends Chunk {
         /** Steps of one cache line a span's buffer may start into the span. */
         private static final int MAX_SPAN_COLOURS = 64;
         private final boolean threadLocal;

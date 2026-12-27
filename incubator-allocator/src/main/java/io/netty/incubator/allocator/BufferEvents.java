@@ -16,7 +16,6 @@
 package io.netty.incubator.allocator;
 
 import io.netty.buffer.AbstractByteBuf;
-import io.netty.incubator.allocator.AdaptivePoolingAllocator.Chunk;
 import io.netty.util.internal.PlatformDependent;
 
 /** Fires the buffer events of the page-store allocator's buffers. */
