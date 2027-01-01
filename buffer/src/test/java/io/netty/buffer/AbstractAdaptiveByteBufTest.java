@@ -26,14 +26,19 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 public abstract class AbstractAdaptiveByteBufTest extends AbstractPooledByteBufTest {
-    private final AdaptiveByteBufAllocator allocator = new AdaptiveByteBufAllocator();
+    private final ByteBufAllocator allocator = newAllocator();
+
+    /** The allocator under test: the adaptive one unless a subclass says otherwise. */
+    protected ByteBufAllocator newAllocator() {
+        return new AdaptiveByteBufAllocator();
+    }
 
     @Override
     protected final ByteBuf alloc(int length, int maxCapacity) {
         return alloc(allocator, length, maxCapacity);
     }
 
-    protected abstract ByteBuf alloc(AdaptiveByteBufAllocator allocator, int length, int maxCapacity);
+    protected abstract ByteBuf alloc(ByteBufAllocator allocator, int length, int maxCapacity);
 
     @Test
     @Override
@@ -93,19 +98,11 @@ public abstract class AbstractAdaptiveByteBufTest extends AbstractPooledByteBufT
      * Returns where the memory of the buffer is located, so we can detect if it was reallocated.
      */
     private static Object location(ByteBuf buffer) {
-        // Might need to unwrap if swapped (LE) and/or leak-aware-wrapped.
-        while (!(buffer instanceof AdaptivePoolingAllocator.AdaptiveByteBuf)) {
-            buffer = buffer.unwrap();
+        if (buffer.hasArray()) {
+            return Arrays.asList(buffer.array(), buffer.arrayOffset());
         }
-        AdaptivePoolingAllocator.AdaptiveByteBuf adaptive = (AdaptivePoolingAllocator.AdaptiveByteBuf) buffer;
-        long offset;
-        if (adaptive.hasArray()) {
-            offset = adaptive.arrayOffset();
-        } else {
-            assumeTrue(adaptive.hasMemoryAddress(), "Needs the memory address to detect a reallocation");
-            offset = adaptive.memoryAddress();
-        }
-        return Arrays.asList(adaptive.chunk, offset);
+        assumeTrue(buffer.hasMemoryAddress(), "Needs the memory address to detect a reallocation");
+        return buffer.memoryAddress();
     }
 
     @Test
